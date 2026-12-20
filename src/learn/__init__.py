@@ -1,5 +1,10 @@
-from src.learn.dedupe import CanonicalHypothesis, deduplicate, dedupe_summary
-from src.learn.detector_gen import Detector, DetectorGenerationError, generate_all, generate_detector
+from src.learn.dedupe import CanonicalHypothesis, dedupe_summary, deduplicate
+from src.learn.detector_gen import (
+    Detector,
+    DetectorGenerationError,
+    generate_all,
+    generate_detector,
+)
 from src.learn.extract import HypothesisSpec, extract_all, extract_from_document
 from src.learn.ingest import ForbiddenSourceError, SourceDocument, SourceIngester, SourceType
 from src.learn.statistics import (

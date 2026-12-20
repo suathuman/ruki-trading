@@ -7,7 +7,7 @@ Bolum 3.3'un aritmetigi bu testlerin cikis noktasi:
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -168,10 +168,9 @@ def test_slipaj_isareti_yon_duyarli():
 
 def test_uc_hafta_ihlal_stratejiyi_durdurur(config):
     """Bolum 13.4: 3 hafta ust uste asarsa strateji DURDURULUR."""
-    from datetime import timezone
 
     tracker = RealizedCostTracker(config.cost)
-    base = datetime(2026, 3, 2, 15, tzinfo=timezone.utc)
+    base = datetime(2026, 3, 2, 15, tzinfo=UTC)
     for week in range(3):
         week_end = base + timedelta(days=7 * week)
         for day in range(4):
@@ -184,20 +183,18 @@ def test_uc_hafta_ihlal_stratejiyi_durdurur(config):
 
 def test_tek_kotu_dolum_ceza_vermez(config):
     """Bolum 17.6 ruhu: tek islemin etkisi sifir."""
-    from datetime import timezone
 
     tracker = RealizedCostTracker(config.cost)
-    base = datetime(2026, 3, 2, 15, tzinfo=timezone.utc)
+    base = datetime(2026, 3, 2, 15, tzinfo=UTC)
     tracker.record(_observation("trend_breakout", base, 100.50))
     tracker.evaluate_week(base)
     assert tracker.weight_multiplier("trend_breakout") == 1.0
 
 
 def test_iyi_slipaj_ceza_vermez(config):
-    from datetime import timezone
 
     tracker = RealizedCostTracker(config.cost)
-    base = datetime(2026, 3, 2, 15, tzinfo=timezone.utc)
+    base = datetime(2026, 3, 2, 15, tzinfo=UTC)
     for day in range(5):
         tracker.record(_observation("trend_breakout", base - timedelta(days=day), 100.001))
     tracker.evaluate_week(base)

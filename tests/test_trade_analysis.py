@@ -18,8 +18,6 @@ ILK IKISI YAPILIR, UCUNCUSU KASITLI YAPILMAZ.
 
 from __future__ import annotations
 
-import pytest
-
 from src.backtest.metrics import TradeRecord
 from src.reflect.taxonomy import ClassificationInputs, ErrorCategory, classify
 

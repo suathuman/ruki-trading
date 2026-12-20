@@ -21,7 +21,7 @@ Iki gercek kusur bulundu ve burada kilitleniyor:
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -29,8 +29,8 @@ from src.data.calendar import MarketCalendar
 from src.risk.blackout import BlackoutChecker
 
 # 2026-09-08 Sali, normal islem gunu. ABD seansi 13:30-20:00 UTC.
-OPEN = datetime(2026, 9, 8, 13, 30, tzinfo=timezone.utc)
-CLOSE = datetime(2026, 9, 8, 20, 0, tzinfo=timezone.utc)
+OPEN = datetime(2026, 9, 8, 13, 30, tzinfo=UTC)
+CLOSE = datetime(2026, 9, 8, 20, 0, tzinfo=UTC)
 
 
 @pytest.fixture

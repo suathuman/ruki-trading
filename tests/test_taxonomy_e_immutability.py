@@ -19,7 +19,6 @@ from hypothesis import strategies as st
 
 from src.backtest.metrics import TradeRecord
 from src.reflect.taxonomy import (
-    Classification,
     ClassificationInputs,
     ErrorCategory,
     ParameterChangeGuard,

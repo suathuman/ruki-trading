@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 
@@ -18,7 +18,7 @@ from src.signals.calibration import CalibrationResult, evaluate_calibration
 
 # Seans ortasi bir an: 3 Mart 2026 Sali 16:00 UTC = 11:00 ET.
 # Acilistan 90 dk sonra, kapanisa 5 saat — hicbir seans karartmasina denk gelmez.
-MID_SESSION = datetime(2026, 3, 3, 16, 0, tzinfo=timezone.utc)
+MID_SESSION = datetime(2026, 3, 3, 16, 0, tzinfo=UTC)
 
 
 @pytest.fixture(autouse=True)

@@ -1,0 +1,12 @@
+# Development and CI dependencies. Runtime pins live in requirements.txt.
+-r requirements.txt
+
+pytest==8.3.4
+pytest-asyncio==0.24.0
+hypothesis==6.122.3
+pytest-cov==6.0.0
+responses==0.25.3
+
+# --- lint / typing ---
+ruff==0.17.8
+mypy==2.5.0

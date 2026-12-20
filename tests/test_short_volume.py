@@ -13,7 +13,10 @@ from datetime import date, timedelta
 import pytest
 
 from src.data.short_volume import (
-    MIN_HISTORY_DAYS, ShortVolumeBook, ShortVolumeDay, parse_daily_file,
+    MIN_HISTORY_DAYS,
+    ShortVolumeBook,
+    ShortVolumeDay,
+    parse_daily_file,
     trading_days,
 )
 

@@ -14,7 +14,10 @@ import pandas as pd
 import pytest
 
 from src.data.options_flow import (
-    MIN_OPEN_INTEREST, OptionsBook, OptionsSnapshot, summarise_chain,
+    MIN_OPEN_INTEREST,
+    OptionsBook,
+    OptionsSnapshot,
+    summarise_chain,
 )
 
 

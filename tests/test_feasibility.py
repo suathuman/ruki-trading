@@ -16,7 +16,6 @@ from src.analysis.feasibility import (
     simulate_ruin,
 )
 
-
 # --- Bilesik buyume aritmetigi -------------------------------------------
 
 
@@ -114,7 +113,6 @@ def test_kelly_pozitif_edgede_makul():
 
 
 def _aggressive_config(environment: str):
-    import pathlib
 
     import yaml
 

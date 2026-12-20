@@ -12,12 +12,14 @@ O kapi olmadan her Pazartesi tum emirler reddedilir.
 
 from __future__ import annotations
 
-from datetime import datetime, time, timezone
+from datetime import UTC, datetime, time
 
 import pytest
 
 from src.execution.venue_hours import (
-    TradingWindow, VenueHours, parse_opening_hours,
+    TradingWindow,
+    VenueHours,
+    parse_opening_hours,
 )
 
 # Capital.com'un AAPL icin bildirdigi gercek takvim.
@@ -34,7 +36,7 @@ AAPL_HOURS = {
 
 
 def _utc(year, month, day, hour, minute=0) -> datetime:
-    return datetime(year, month, day, hour, minute, tzinfo=timezone.utc)
+    return datetime(year, month, day, hour, minute, tzinfo=UTC)
 
 
 class TestParsing:

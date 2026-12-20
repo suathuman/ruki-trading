@@ -12,7 +12,7 @@ hesaplari America/New_York'ta yapilir, sonuc UTC'ye cevrilip saklanir.
 from __future__ import annotations
 
 import enum
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from sqlalchemy import (
     BigInteger,
@@ -20,7 +20,6 @@ from sqlalchemy import (
     CheckConstraint,
     Date,
     DateTime,
-    Enum as SAEnum,
     Float,
     ForeignKey,
     Index,
@@ -29,6 +28,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
 )
+from sqlalchemy import Enum as SAEnum
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 from sqlalchemy.types import JSON, TypeDecorator
@@ -68,14 +68,14 @@ class UTCDateTime(TypeDecorator):
             raise TypeError(f"datetime bekleniyordu, {type(value)!r} geldi")
         if value.tzinfo is None:
             raise ValueError("naive datetime yasak: her zaman damgasi tz-aware UTC olmali")
-        return value.astimezone(timezone.utc)
+        return value.astimezone(UTC)
 
     def process_result_value(self, value, dialect):  # noqa: ANN001, ANN201
         if value is None:
             return None
         if value.tzinfo is None:
-            return value.replace(tzinfo=timezone.utc)
-        return value.astimezone(timezone.utc)
+            return value.replace(tzinfo=UTC)
+        return value.astimezone(UTC)
 
 
 # SQLite, BigInteger birincil anahtari OTOMATIK ARTIRMAZ; yalnizca
@@ -148,7 +148,7 @@ class Symbol(Base):
     # tarihi isaretlenir. Backtest evreni o tarihte gecerli olani kullanir.
     delisted_on: Mapped[datetime | None] = mapped_column(Date)
     created_at: Mapped[datetime] = mapped_column(
-        UTCDateTime, default=lambda: datetime.now(timezone.utc)
+        UTCDateTime, default=lambda: datetime.now(UTC)
     )
 
     instrument: Mapped[Instrument | None] = relationship(back_populates="symbol", uselist=False)
@@ -174,7 +174,7 @@ class Instrument(Base):
     currency: Mapped[str] = mapped_column(String(3), default="USD")
     is_tradable: Mapped[bool] = mapped_column(Boolean, default=True)
     refreshed_at: Mapped[datetime] = mapped_column(
-        UTCDateTime, default=lambda: datetime.now(timezone.utc)
+        UTCDateTime, default=lambda: datetime.now(UTC)
     )
 
     symbol: Mapped[Symbol] = relationship(back_populates="instrument")
@@ -217,7 +217,7 @@ class NewsItem(Base):
     source: Mapped[str] = mapped_column(String(32), index=True)
     published_at: Mapped[datetime] = mapped_column(UTCDateTime, index=True)
     ingested_at: Mapped[datetime] = mapped_column(
-        UTCDateTime, default=lambda: datetime.now(timezone.utc)
+        UTCDateTime, default=lambda: datetime.now(UTC)
     )
     tickers: Mapped[list] = mapped_column(JSONBCompat, default=list)
     headline: Mapped[str] = mapped_column(Text)
@@ -487,7 +487,7 @@ class Hypothesis(Base):
     rejection_reason: Mapped[str | None] = mapped_column(Text)
     tested_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     created_at: Mapped[datetime] = mapped_column(
-        UTCDateTime, default=lambda: datetime.now(timezone.utc)
+        UTCDateTime, default=lambda: datetime.now(UTC)
     )
 
 

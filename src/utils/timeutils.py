@@ -11,10 +11,10 @@ yalnizca (a) seans hesaplarinin icinde, (b) rapor formatlamada gorunur.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-UTC = timezone.utc
+UTC = UTC
 MARKET_TZ = ZoneInfo("America/New_York")
 DISPLAY_TZ = ZoneInfo("Europe/Zurich")
 

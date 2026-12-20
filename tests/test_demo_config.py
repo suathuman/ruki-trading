@@ -11,7 +11,7 @@ import pytest
 import yaml
 
 from src.config.loader import CONFIG_DIR, _deep_merge
-from src.config.schema import Environment, RukiConfig
+from src.config.schema import RukiConfig
 
 # scripts/measure_edge.py ile olculen, plaseboya karsi ANLAMLI OLARAK
 # KOTU stratejiler. Rakamlar config/demo.yaml basliginda.

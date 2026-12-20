@@ -26,8 +26,8 @@ import numpy as np
 import pandas as pd
 
 from src.config.schema import CostConfig, LearnConfig
-from src.cost.model import CostModel
 from src.core.types import Direction
+from src.cost.model import CostModel
 from src.features.indicators import decision_frame
 from src.learn.detector_gen import Detector
 from src.learn.statistics import (
@@ -36,7 +36,6 @@ from src.learn.statistics import (
     sharpe_stats,
     trial_variance_from_sharpes,
 )
-from src.utils.timeutils import now_utc
 
 log = logging.getLogger(__name__)
 

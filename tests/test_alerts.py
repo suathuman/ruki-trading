@@ -11,7 +11,7 @@ from datetime import timedelta
 
 import pytest
 
-from src.monitoring.alerts import DEDUPE_WINDOW, Alert, AlertLog, Severity
+from src.monitoring.alerts import DEDUPE_WINDOW, AlertLog
 from src.utils.timeutils import now_utc
 
 

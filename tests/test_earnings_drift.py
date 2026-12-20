@@ -8,7 +8,6 @@ kod tarafindan da korundugunu dogrular.
 from __future__ import annotations
 
 import pandas as pd
-import pytest
 
 from src.config.schema import Regime
 from src.core.types import Direction, MarketContext
@@ -135,8 +134,8 @@ def test_parametre_sayisi_sinirli():
 def test_motor_sinyal_penceresine_uyar():
     """Sinyalin kendi tutma suresi, motorun genel sinirindan ONCE gelir."""
     from src.backtest.engine import BacktestConfig, BacktestEngine, BacktestPosition
-    from src.data.calendar import MarketCalendar
     from src.config.loader import load_config
+    from src.data.calendar import MarketCalendar
     from src.strategies.base import build_default_registry
 
     config = load_config(cli_env="paper", env={"RUKI_ENV": "paper"})

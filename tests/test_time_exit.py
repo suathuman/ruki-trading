@@ -24,7 +24,6 @@ demektir).
 from __future__ import annotations
 
 import dataclasses
-
 from datetime import timedelta
 
 import pytest

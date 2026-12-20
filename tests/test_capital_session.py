@@ -25,7 +25,6 @@ from src.execution.capital_com import (
 from src.execution.rate_limit import CapitalRateLimits, SlidingWindowLimiter, TokenBucket
 from tests.conftest import MID_SESSION
 
-
 # --- Oturum yasam dongusu -------------------------------------------------
 
 

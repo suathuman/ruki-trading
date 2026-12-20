@@ -1,12 +1,28 @@
 [project]
 name = "ruki"
 version = "0.2.0"
-description = "Ruki - otonom hisse islem sistemi"
-requires-python = ">=3.11"
+description = "Autonomous equity trading research and execution system with an absolute-veto risk engine"
+readme = "README.md"
+requires-python = ">=3.12"
+dynamic = ["dependencies"]
+
+[project.optional-dependencies]
+dev = [
+  "pytest",
+  "pytest-asyncio",
+  "pytest-cov",
+  "hypothesis",
+  "responses",
+  "ruff",
+  "mypy",
+]
 
 [build-system]
 requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
+
+[tool.setuptools.dynamic]
+dependencies = { file = ["requirements.txt"] }
 
 [tool.setuptools.packages.find]
 include = ["src*"]
@@ -27,4 +43,47 @@ target-version = "py311"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]
-ignore = ["E501"]
+ignore = [
+  "E501",
+  # StrEnum would change str()/format() output of persisted enum values; not a no-op.
+  "UP042",
+]
+
+[tool.ruff.lint.per-file-ignores]
+# Live trading path: lint cleanups here are deliberately deferred so that no
+# source diff touches the running bot. Remove these entries once the bot is
+# next restarted and the fixes can be rolled out together.
+"src/orchestrator.py" = ["F401", "I001", "UP017"]
+"src/risk/*" = ["F401", "I001", "UP017", "UP007", "UP035"]
+"src/execution/*" = ["F401", "I001", "UP017", "UP007", "UP035"]
+# Imports follow sys.path manipulation; scripts are one-off operator tools.
+"scripts/*" = ["E402", "F401", "F541", "I001", "UP017", "UP007", "UP035", "B007"]
+# Alembic revision files are generated and frozen.
+"migrations/versions/*" = ["F401", "I001", "UP007", "UP035", "UP017"]
+# Deliberate late import / unused names kept for readability.
+"src/cost/realized.py" = ["E402"]
+"src/learn/validate.py" = ["B007"]
+"src/strategies/earnings_drift.py" = ["F841"]
+"tests/test_config_is_wired.py" = ["F841"]
+
+[tool.coverage.run]
+source = ["src"]
+branch = false
+
+[tool.coverage.report]
+show_missing = false
+skip_empty = true
+exclude_lines = [
+  "pragma: no cover",
+  "if __name__ == .__main__.:",
+  "raise NotImplementedError",
+  "if TYPE_CHECKING:",
+]
+
+# Non-blocking for now: `mypy` currently reports a handful of errors that
+# follow imports from src/core and src/risk into src/features and src/signals.
+[tool.mypy]
+python_version = "3.12"
+ignore_missing_imports = true
+files = ["src/core", "src/risk"]
+warn_unused_ignores = true

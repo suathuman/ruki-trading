@@ -21,7 +21,7 @@ TASARIM:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from enum import Enum
 
 from src.utils.timeutils import now_utc

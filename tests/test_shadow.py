@@ -13,7 +13,6 @@ import pytest
 
 from src.shadow.recorder import ShadowSignal, make_signal_id
 from src.shadow.store import ShadowStore
-from src.utils.timeutils import UTC
 from tests.conftest import MID_SESSION, make_signal
 
 

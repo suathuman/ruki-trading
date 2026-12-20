@@ -14,7 +14,6 @@ from datetime import timedelta
 import pytest
 
 from src.data.stream import MarketStream, QuoteCache, parse_quote
-from src.utils.timeutils import UTC
 from tests.conftest import MID_SESSION
 
 

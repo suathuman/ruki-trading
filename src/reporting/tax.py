@@ -29,7 +29,7 @@ import csv
 import io
 import logging
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import datetime
 
 from src.utils.timeutils import DISPLAY_TZ, ensure_utc
 

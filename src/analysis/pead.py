@@ -28,7 +28,7 @@ gorunebilir. Onemli olan ONLUKLER ARASI FARK, mutlak seviye degil.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import date, timedelta
+from datetime import date
 
 import numpy as np
 import pandas as pd

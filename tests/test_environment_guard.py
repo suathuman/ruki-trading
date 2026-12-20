@@ -22,7 +22,6 @@ from src.config.loader import (
 )
 from src.config.schema import BrokerName, Environment
 
-
 # ---------------------------------------------------------------------------
 # Ucluu kapi
 # ---------------------------------------------------------------------------

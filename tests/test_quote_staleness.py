@@ -28,13 +28,13 @@ bir harekette tick GELIRDI, o yuzden cok eski kotasyon yine supheli.
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 
 from src.risk.blackout import BlackoutChecker
 
-MID = datetime(2026, 9, 11, 16, 0, tzinfo=timezone.utc)
+MID = datetime(2026, 9, 11, 16, 0, tzinfo=UTC)
 
 
 @pytest.fixture

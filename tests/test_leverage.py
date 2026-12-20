@@ -15,7 +15,12 @@ import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
-from src.risk.leverage import LeverageEngine, LeverageLadder, drawdown_multiplier, volatility_multiplier
+from src.risk.leverage import (
+    LeverageEngine,
+    LeverageLadder,
+    drawdown_multiplier,
+    volatility_multiplier,
+)
 from src.signals.calibration import confidence_multiplier, evaluate_calibration
 from tests.conftest import MID_SESSION
 

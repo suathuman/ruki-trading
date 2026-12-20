@@ -29,12 +29,12 @@ Neden bu, backtest'ten ONCE gelir:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import date, timedelta
+from datetime import date
 
 import numpy as np
 import pandas as pd
 
-from src.data.news.edgar_historical import ITEM_CATALOG, EventCalendar, Filing
+from src.data.news.edgar_historical import ITEM_CATALOG, EventCalendar
 from src.utils.session_lookup import session_index
 
 

@@ -15,7 +15,10 @@ import numpy as np
 import pytest
 
 from src.analysis.signal_lab import (
-    correlation_matrix, forward_return, measure_signal, newey_west_t,
+    correlation_matrix,
+    forward_return,
+    measure_signal,
+    newey_west_t,
 )
 
 ROOT = Path(__file__).resolve().parents[1]

@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from src.core.types import Direction, Signal
+from src.core.types import Signal
 from src.cost.model import CostBreakdown, CostModel, expected_value
 
 

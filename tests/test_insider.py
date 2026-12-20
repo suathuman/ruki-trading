@@ -12,8 +12,12 @@ from datetime import date
 import pytest
 
 from src.data.insider import (
-    InsiderBook, InsiderTransaction, form4_document_url, is_plausible,
-    parse_form4, validate_against_market,
+    InsiderBook,
+    InsiderTransaction,
+    form4_document_url,
+    is_plausible,
+    parse_form4,
+    validate_against_market,
 )
 
 FORM4_XML = """<?xml version="1.0"?>

@@ -23,13 +23,13 @@ Dolum modeli:
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
 import pandas as pd
 
-from src.config.schema import Regime, RukiConfig
+from src.backtest.metrics import BacktestMetrics, TradeRecord, compute_metrics
+from src.config.schema import RukiConfig
 from src.core.types import Direction, MarketContext, Signal
 from src.cost.filter import CostFilter
 from src.cost.model import CostModel
@@ -42,9 +42,8 @@ from src.risk.killswitch import KillSwitch
 from src.risk.limits import OpenPosition, PortfolioState
 from src.risk.sizing import calculate_size
 from src.signals.aggregator import Abstention, SignalAggregator
-from src.signals.calibration import CalibrationResult, evaluate_calibration
+from src.signals.calibration import evaluate_calibration
 from src.strategies.base import Strategy
-from src.backtest.metrics import BacktestMetrics, TradeRecord, compute_metrics
 from src.utils.timeutils import ensure_utc
 
 log = logging.getLogger(__name__)

@@ -25,7 +25,7 @@ hafta dramatize edilmez. Rapor bir karar destegi, bir duygu araci degil.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 
 from src.backtest.metrics import TradeRecord
 from src.reflect.attribution import PortfolioAttribution

@@ -18,10 +18,9 @@ from src.analysis.event_study import (
     EventWindow,
     compute_abnormal_returns,
     conditional_study,
-    run_event_study,
     run_placebo_study,
 )
-from src.data.news.edgar_historical import ITEM_CATALOG, EventCalendar, Filing
+from src.data.news.edgar_historical import EventCalendar, Filing
 from tests.conftest import MID_SESSION
 
 

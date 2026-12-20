@@ -8,11 +8,8 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-import pytest
-
 from src.monitoring.data_health import (
     BUDGETS,
-    FreshnessBudget,
     HealthLevel,
     HealthReport,
     SourceHealth,
@@ -151,10 +148,10 @@ def test_telafi_edilemez_kaynaklar_aciklamali():
 
 def test_gercek_kontrol_calisir(db_session):
     """Duman testi: bos bir DB'de cokmeden rapor uretir."""
+    import tempfile
+
     from src.monitoring.data_health import check_health
     from src.shadow.store import ShadowStore
-
-    import tempfile
 
     with tempfile.TemporaryDirectory() as tmp:
         store = ShadowStore(__import__("pathlib").Path(tmp) / "s.jsonl")

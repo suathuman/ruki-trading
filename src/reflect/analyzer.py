@@ -39,7 +39,6 @@ from src.reflect.taxonomy import (
     classify,
 )
 from src.signals.calibration import evaluate_calibration
-from src.utils.timeutils import ensure_utc
 
 log = logging.getLogger(__name__)
 

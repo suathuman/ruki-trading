@@ -13,8 +13,12 @@ from datetime import date
 import pytest
 
 from src.data.institutional import (
-    MIN_HOLDERS_FOR_SIGNAL, QuarterSnapshot, accumulation_score,
-    build_cusip_map, is_equity_class, normalise_name, option_skew,
+    QuarterSnapshot,
+    accumulation_score,
+    build_cusip_map,
+    is_equity_class,
+    normalise_name,
+    option_skew,
     strip_jurisdiction,
 )
 

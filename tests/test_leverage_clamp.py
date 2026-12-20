@@ -40,7 +40,6 @@ import pytest
 from src.risk.sizing import calculate_size
 from tests.conftest import make_signal
 
-
 EQUITY = 2000.0
 
 

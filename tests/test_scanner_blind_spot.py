@@ -25,8 +25,8 @@ from __future__ import annotations
 import pandas as pd
 import pytest
 
-from src.core.types import MarketContext
 from src.config.schema import Regime
+from src.core.types import MarketContext
 from src.data.scanner import Scanner
 
 

@@ -12,7 +12,7 @@ import pytest
 
 from src.config.schema import Regime
 from src.core.types import MarketContext
-from src.data.scanner import ScanWeights, Scanner, score_candidate
+from src.data.scanner import Scanner, ScanWeights, score_candidate
 from tests.conftest import MID_SESSION
 
 

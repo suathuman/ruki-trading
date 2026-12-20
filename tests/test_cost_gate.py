@@ -20,6 +20,8 @@ AYRICA — beklenen degerin TEZIN CINSINE gore hesaplanmasi:
 
 from __future__ import annotations
 
+from datetime import UTC
+
 import pytest
 import yaml
 
@@ -207,8 +209,8 @@ class TestEarningsDriftDeclaresMeasuredDrift:
 class TestSlippageIsPersisted:
     def test_canli_yol_olcumu_KAYDEDER(self):
         """Gercek broker yolunda `persist` acik olmali."""
-        from src.cost.realized import RealizedCostTracker
         from src.config.loader import load_config
+        from src.cost.realized import RealizedCostTracker
 
         cfg = load_config(cli_env="demo", env={"RUKI_ENV": "demo"})
         t = RealizedCostTracker(cfg.cost, persist=True)
@@ -216,8 +218,8 @@ class TestSlippageIsPersisted:
 
     def test_backtest_yolu_KAYDETMEZ(self):
         """Binlerce sanal dolum gercek maliyet defterini kirletmemeli."""
-        from src.cost.realized import RealizedCostTracker
         from src.config.loader import load_config
+        from src.cost.realized import RealizedCostTracker
 
         cfg = load_config(cli_env="paper", env={"RUKI_ENV": "paper"})
         assert RealizedCostTracker(cfg.cost).persist is False
@@ -228,7 +230,7 @@ class TestSlippageIsPersisted:
         Olcum once bellege girer, sonra yazilir. Ters sirada tek bir
         DB hiccup'i olcumu tamamen kaybettirirdi.
         """
-        from datetime import datetime, timezone
+        from datetime import datetime
 
         from src.config.loader import load_config
         from src.core.types import Direction
@@ -242,7 +244,7 @@ class TestSlippageIsPersisted:
 
         obs = SlippageObservation(
             strategy="earnings_drift", ticker="AAPL", regime="trend",
-            ts=datetime.now(timezone.utc), expected_price=100.0,
+            ts=datetime.now(UTC), expected_price=100.0,
             filled_price=100.2, size=1.0, direction=Direction.LONG,
             modeled_cost_usd=1.0,
         )
