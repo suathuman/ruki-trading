@@ -26,7 +26,7 @@ Bunlar koda gömülüdür ve testlerle zorlanır:
 
 ```bash
 # 1. Bağımlılıklar
-python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt
+python3.12 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt   # calisma + test araclari
 
 # 2. Altyapı (Postgres + Redis)
 cp .env.example .env
