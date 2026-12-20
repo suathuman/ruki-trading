@@ -17,6 +17,10 @@ Commit messages in the history are written in Turkish; entries below are summari
 - `docker-compose.yml`: services bind to 127.0.0.1 only; `POSTGRES_PASSWORD` is now required.
 - Lint cleanup (unused imports, import order, `datetime.UTC`) outside the live trading path.
 
+### Security
+- Upgraded vulnerable pins flagged by pip-audit: requests 2.33.0, aiohttp 3.14.4,
+  python-dotenv 1.2.2, streamlit 1.66.1, pillow 13.0.0. The audit job in CI is now blocking.
+
 ### Fixed
 - Live daily/weekly realized-PnL and trades-per-week counters never reset, so risk limits
   could reject every signal permanently. They now roll forward on ET trading day / ISO week,
