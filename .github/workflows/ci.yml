@@ -27,7 +27,7 @@ jobs:
         run: mypy
         continue-on-error: true
       - name: Tests
-        run: pytest -m "not network" --cov=src --cov-fail-under=64
+        run: pytest -m "not network" --cov=src --cov-fail-under=65
 
   audit:
     runs-on: ubuntu-latest

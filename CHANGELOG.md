@@ -10,6 +10,8 @@ Commit messages in the history are written in Turkish; entries below are summari
 - GitHub Actions CI (ruff, pytest with coverage gate, non-blocking mypy and pip-audit).
 - `requirements-dev.txt`, `.pre-commit-config.yaml`, `.dockerignore`.
 - `CONTRIBUTING.md`, `SECURITY.md`, this changelog.
+- 67 characterization tests for the position/trade stores and restart recovery
+  (`position_store` and `trade_store` now at 100% line coverage).
 
 ### Changed
 - `pyproject.toml`: full project metadata, coverage and mypy configuration, `requires-python >=3.12`.
@@ -32,6 +34,8 @@ Commit messages in the history are written in Turkish; entries below are summari
   ticker instead of one per scan.
 - Lot sizes no longer carry float artefacts (`0.7000000000000001`) or under-round
   (`int(0.3 / 0.1) == 2`).
+- Failed time-exit closes are no longer suppressed after a clock step-back, and a persisting
+  failure re-alerts every 6 hours.
 - The daily signal cap now resets on the ET trading day instead of the UTC date.
 
 ## [0.2.0] - 2026-09-15
