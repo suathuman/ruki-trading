@@ -140,6 +140,8 @@ class Candidate:
 
 # Basarisiz sure cikisini ayni ticker icin en sik bu aralikta yeniden dene.
 _TIME_EXIT_RETRY_SECONDS = 900.0
+# Suren bir sure-cikisi hatasi icin kritik alarmin yeniden hatirlatilma araligi.
+_TIME_EXIT_REALERT_SECONDS = 6 * 3600.0
 
 
 @dataclass
@@ -312,6 +314,7 @@ class Orchestrator:
         # Basarisiz sure cikislari: ticker -> son deneme zamani. Her taramada
         # brokere tekrar vurmayi ve her seferinde alarm gondermeyi onler.
         self._time_exit_failed: dict[str, datetime] = {}
+        self._time_exit_alerted: dict[str, datetime] = {}
 
         # Broker'in REDDETTIGI takip stopu degerleri (ticker -> deger).
         # Ayni degeri her tikte yeniden sormak, brokerin cevabini cevap
@@ -1618,6 +1621,7 @@ class Orchestrator:
         for ticker in list(self._time_exit_failed):
             if ticker not in self.paper.state.positions:
                 del self._time_exit_failed[ticker]
+                self._time_exit_alerted.pop(ticker, None)
         for ticker, position in list(self.paper.state.positions.items()):
             signal = getattr(position, "signal", None)
             limit = getattr(signal, "max_holding_days", None) if signal else None
@@ -1633,15 +1637,20 @@ class Orchestrator:
                 continue
 
             son = self._time_exit_failed.get(ticker)
-            if son is not None and (now - son).total_seconds() < _TIME_EXIT_RETRY_SECONDS:
+            # Negatif fark = saat geri adim atti; o durumda bastirma, hemen dene.
+            if son is not None and 0 <= (now - son).total_seconds() < _TIME_EXIT_RETRY_SECONDS:
                 continue
 
             try:
                 record = self.paper.close_position(ticker, reason="time")
             except Exception as exc:  # noqa: BLE001 — bir cikis tum dongu dusurmez
-                ilk = ticker not in self._time_exit_failed
                 self._time_exit_failed[ticker] = now
-                if ilk:  # alarm yalniz ilk hatada; sonrakiler loga
+                son_alarm = self._time_exit_alerted.get(ticker)
+                # Alarm ilk hatada, sonra hata surdukce en fazla 6 saatte bir; arasi loga.
+                if son_alarm is None or not (
+                    0 <= (now - son_alarm).total_seconds() < _TIME_EXIT_REALERT_SECONDS
+                ):
+                    self._time_exit_alerted[ticker] = now
                     self.notifier.critical(
                         f"{ticker} sure bazli cikisi basarisiz: {exc}",
                         source="time_exit",
@@ -1650,6 +1659,7 @@ class Orchestrator:
                     log.warning("%s sure cikisi hala basarisiz: %s", ticker, exc)
                 continue
             self._time_exit_failed.pop(ticker, None)
+            self._time_exit_alerted.pop(ticker, None)
 
             if record is None:
                 continue

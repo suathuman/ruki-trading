@@ -45,3 +45,22 @@ def test_pozisyon_kaybolunca_alarm_durumu_temizlenir(orchestrator):  # noqa: F81
     orchestrator.paper.state.positions = saklanan
     orchestrator._close_expired_positions(now + timedelta(minutes=60))
     assert len(alarm) == 2
+
+
+def test_saat_geri_sicrarsa_cikis_bastirilmaz(orchestrator):  # noqa: F811
+    """Kayitli deneme zamani 'gelecekte' kalirsa (saat geri adim attiysa)
+    gerekli cikis saat yetisene kadar bastirilmamali."""
+    now, cagri, alarm = _kur(orchestrator)
+    orchestrator._close_expired_positions(now + timedelta(hours=5))  # bozuk ileri saat
+    orchestrator._close_expired_positions(now)  # saat duzeldi
+    assert len(cagri) == 2
+
+
+def test_suren_hata_saatler_sonra_yeniden_alarm_verir(orchestrator):  # noqa: F811
+    """Tek alarm sonsuza kadar sessiz kalmamali: hata surerse periyodik hatirlatma."""
+    now, cagri, alarm = _kur(orchestrator)
+    t = now
+    for _ in range(30):  # ~7.5 saat, 15 dk arayla
+        orchestrator._close_expired_positions(t)
+        t += timedelta(minutes=15)
+    assert len(alarm) == 2  # ilk hata + 6 saat sonra bir hatirlatma
