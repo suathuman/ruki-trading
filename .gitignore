@@ -31,3 +31,6 @@ logs/
 
 # runtime
 data/heartbeat
+
+# agent worktrees
+.claude/

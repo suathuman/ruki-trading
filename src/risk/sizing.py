@@ -11,10 +11,24 @@ ayni %2 daracik ve gurultuye takilir.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 from src.config.schema import RiskConfig
 from src.core.types import Direction, Signal
+
+
+def _floor_to_step(size: float, step: float) -> float:
+    """Boyutu lot adimina ASAGI yuvarla (epsilon toleransli, temiz ondalik).
+
+    int(size/step)*step iki sorun uretiyordu: int(0.3/0.1)=2 (bir adim
+    eksik) ve 0.7000000000000001 gibi artefaktlar. Epsilon yalnizca
+    float gurultusunu telafi eder (1e-9 adim); gercek yukari yuvarlama
+    yapmaz, risk butcesi asilmaz.
+    """
+    n = math.floor(size / step + 1e-9)
+    decimals = max(0, -int(math.floor(math.log10(step) + 1e-9))) + 2
+    return round(n * step, decimals)
 
 
 @dataclass(frozen=True)
@@ -296,7 +310,7 @@ def calculate_size(
     # limitini asmak demektir; limit asilmaz, islem yapilmaz.
     size = raw_size
     if deal_size_step > 0:
-        size = (int(size / deal_size_step)) * deal_size_step
+        size = _floor_to_step(size, deal_size_step)
     if min_deal_size > 0 and size < min_deal_size:
         implied_risk = min_deal_size * stop_distance
         capped_note = (

@@ -1,5 +1,9 @@
 # RUKI
 
+[![CI](https://github.com/suathuman/ruki-trading/actions/workflows/ci.yml/badge.svg)](https://github.com/suathuman/ruki-trading/actions/workflows/ci.yml)
+![Python 3.12](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white)
+![Lint: ruff](https://img.shields.io/badge/lint-ruff-D7FF64)
+
 Ein ereignisgesteuertes Forschungssystem für Aktienmärkte. RUKI prüft Handelsideen mit Backtests und Placebo-Vergleichen, bevor sie handeln dürfen. Ein Risikomodul am Ende der Kette kann jede Order stoppen.
 
 Seit dem 6. September 2026 läuft RUKI auf einem Demokonto mit virtuellem Geld. In dieser Phase wird die Technik geprüft (Verbindung, Wiederaufbau nach Abbrüchen, Abgleich mit dem Broker), nicht der Gewinn.

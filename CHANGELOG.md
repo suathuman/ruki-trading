@@ -17,6 +17,19 @@ Commit messages in the history are written in Turkish; entries below are summari
 - `docker-compose.yml`: services bind to 127.0.0.1 only; `POSTGRES_PASSWORD` is now required.
 - Lint cleanup (unused imports, import order, `datetime.UTC`) outside the live trading path.
 
+### Fixed
+- Live daily/weekly realized-PnL and trades-per-week counters never reset, so risk limits
+  could reject every signal permanently. They now roll forward on ET trading day / ISO week,
+  matching the backtest.
+- A non-filled broker close was recorded as closed (ghost position, PnL ≈ 0 in the ledger).
+  The local position is now kept unless the broker confirms the deal is gone; the realized
+  exit price is used in that case.
+- Failed time-exit closes are retried at most every 15 minutes, with one critical alert per
+  ticker instead of one per scan.
+- Lot sizes no longer carry float artefacts (`0.7000000000000001`) or under-round
+  (`int(0.3 / 0.1) == 2`).
+- The daily signal cap now resets on the ET trading day instead of the UTC date.
+
 ## [0.2.0] - 2026-09-15
 
 ### Added

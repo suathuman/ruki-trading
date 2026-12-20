@@ -72,7 +72,7 @@ from src.risk.sizing import calculate_size
 from src.signals.aggregator import Abstention, SignalAggregator
 from src.signals.calibration import evaluate_calibration
 from src.strategies.base import Strategy, build_default_registry
-from src.utils.timeutils import now_utc
+from src.utils.timeutils import now_utc, to_market
 
 log = logging.getLogger("ruki")
 
@@ -136,6 +136,10 @@ class Candidate:
 
     def __lt__(self, other: Candidate) -> bool:
         return self.score < other.score
+
+
+# Basarisiz sure cikisini ayni ticker icin en sik bu aralikta yeniden dene.
+_TIME_EXIT_RETRY_SECONDS = 900.0
 
 
 @dataclass
@@ -256,6 +260,7 @@ class Orchestrator:
             trade_store=self.trade_store,
             on_trade_closed=self._classify_closed_trade,
         )
+        self.paper.exit_price_resolver = self._realized_exit_price
         # ALARM DEFTERI — Telegram'in yerine.
         #
         # Sistem otonom calisir ve kullanici sisteme GIRIP kontrol eder.
@@ -304,6 +309,9 @@ class Orchestrator:
         # sayac, "her biri makul, toplami felaket" durumunu engeller.
         self._signals_today = 0
         self._signals_day: date | None = None
+        # Basarisiz sure cikislari: ticker -> son deneme zamani. Her taramada
+        # brokere tekrar vurmayi ve her seferinde alarm gondermeyi onler.
+        self._time_exit_failed: dict[str, datetime] = {}
 
         # Broker'in REDDETTIGI takip stopu degerleri (ticker -> deger).
         # Ayni degeri her tikte yeniden sormak, brokerin cevabini cevap
@@ -608,6 +616,14 @@ class Orchestrator:
 
         self._evaluate_candidates(now)
 
+    @staticmethod
+    def _signal_day(now: datetime) -> date:
+        """Gunluk sinyal kapisinin gunu: ET islem gunu (UTC takvim gunu DEGIL).
+
+        UTC kullanmak sayaci 19:00/20:00 ET'de (UTC gece yarisi) sifirlardi.
+        """
+        return to_market(now).date()
+
     def _due(self, last: datetime | None, interval_seconds: float, now: datetime) -> bool:
         return last is None or (now - last).total_seconds() >= interval_seconds
 
@@ -818,7 +834,7 @@ class Orchestrator:
             # Motorun kendi limitleri POZISYON bazlidir; bu kapi GUN
             # bazlidir ve "her biri makul, toplami felaket" durumunu
             # engeller.
-            bugun = now.date()
+            bugun = self._signal_day(now)
             if self._signals_day != bugun:
                 self._signals_day, self._signals_today = bugun, 0
             if self._signals_today >= self.config.signals.max_signals_per_day:
@@ -1599,6 +1615,9 @@ class Orchestrator:
         bir tez icin uydurma bir sure koymak, pozisyonu keyfi bir anda
         kapatmak olur.
         """
+        for ticker in list(self._time_exit_failed):
+            if ticker not in self.paper.state.positions:
+                del self._time_exit_failed[ticker]
         for ticker, position in list(self.paper.state.positions.items()):
             signal = getattr(position, "signal", None)
             limit = getattr(signal, "max_holding_days", None) if signal else None
@@ -1613,14 +1632,24 @@ class Orchestrator:
             if held_days < float(limit):
                 continue
 
+            son = self._time_exit_failed.get(ticker)
+            if son is not None and (now - son).total_seconds() < _TIME_EXIT_RETRY_SECONDS:
+                continue
+
             try:
                 record = self.paper.close_position(ticker, reason="time")
             except Exception as exc:  # noqa: BLE001 — bir cikis tum dongu dusurmez
-                self.notifier.critical(
-                    f"{ticker} sure bazli cikisi basarisiz: {exc}",
-                    source="time_exit",
-                )
+                ilk = ticker not in self._time_exit_failed
+                self._time_exit_failed[ticker] = now
+                if ilk:  # alarm yalniz ilk hatada; sonrakiler loga
+                    self.notifier.critical(
+                        f"{ticker} sure bazli cikisi basarisiz: {exc}",
+                        source="time_exit",
+                    )
+                else:
+                    log.warning("%s sure cikisi hala basarisiz: %s", ticker, exc)
                 continue
+            self._time_exit_failed.pop(ticker, None)
 
             if record is None:
                 continue
@@ -2087,7 +2116,7 @@ class Orchestrator:
             equity=self.paper.state.equity,
             peak_equity=self.paper.state.peak_equity,
             open_positions=len(self.paper.state.positions),
-            trades_this_week=self.state.trades_this_week,
+            trades_this_week=self.paper.state.trades_this_week,
             # Canli akis varsa RAPORLANAN yas onun yasidir. Tarama
             # nabzini gostermek, akis kopmusken "besleme taze" yazmak
             # olurdu — durum ekraninin en yaniltici satiri.
@@ -2129,7 +2158,10 @@ class Orchestrator:
     def _flatten(self) -> str:
         results = self.orders.flatten_all()
         for ticker in list(self.paper.state.positions):
-            self.paper.close_position(ticker, "manual")
+            try:
+                self.paper.close_position(ticker, "manual")
+            except Exception:  # noqa: BLE001 — brokerda acik kalan pozisyon tum akisi dusurmez
+                log.exception("%s flatten sonrasi yerel kapanis basarisiz", ticker)
         return f"{len(results)} pozisyon piyasa emriyle kapatildi."
 
     # ------------------------------------------------------------------

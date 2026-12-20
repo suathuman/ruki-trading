@@ -36,7 +36,7 @@ from src.execution.broker_base import Broker, OrderStatus
 from src.execution.order_manager import ExecutionOutcome, OrderManager
 from src.risk.engine import RiskDecision
 from src.risk.limits import OpenPosition, PortfolioState
-from src.utils.timeutils import now_utc
+from src.utils.timeutils import now_utc, to_market
 
 log = logging.getLogger(__name__)
 
@@ -94,8 +94,32 @@ class PaperEngineState:
     equity_curve: list[float] = field(default_factory=list)
     calibration_predictions: list[float] = field(default_factory=list)
     calibration_outcomes: list[int] = field(default_factory=list)
+    _day_key: object = None
+    _week_key: object = None
+
+    def roll_counters(self, at: datetime) -> None:
+        """Gunluk/haftalik sayaclari ET islem gunu / ISO haftasi degisince sifirla.
+
+        Backtest motoru (engine.py) sayaclari boyle sifirliyordu; canli
+        yolda sifirlama YOKTU ve kumulatif zarar/islem sayisi sonunda her
+        sinyali kalici reddettirirdi. Ilk cagri yalnizca isaretleri kurar.
+        """
+        local = to_market(at)
+        day, week = local.date(), local.isocalendar()[:2]
+        # YALNIZ ILERI: karisik saatlerde (cagiranin `at`i vs now_utc) anahtar
+        # geri donup sayaclari silmesin.
+        if self._day_key is None or day > self._day_key:
+            if self._day_key is not None:
+                self.realized_pnl_today = 0.0
+            self._day_key = day
+        if self._week_key is None or week > self._week_key:
+            if self._week_key is not None:
+                self.realized_pnl_week = 0.0
+                self.trades_this_week = 0
+            self._week_key = week
 
     def to_portfolio_state(self, cfg: RukiConfig, at: datetime) -> PortfolioState:
+        self.roll_counters(at)
         return PortfolioState(
             equity=self.equity,
             peak_equity=self.peak_equity,
@@ -156,6 +180,9 @@ class PaperEngine:
         # uretir ve her birini siniflandirmak hem yavas hem anlamsiz
         # olurdu (siniflandirma CANLI yurutme verisini okur).
         self.on_trade_closed = on_trade_closed
+        # Brokerda zaten kapanmis pozisyonun gerceklesen cikis fiyati cozucusu
+        # (position -> (fiyat, kaynak)); orkestrator enjekte eder.
+        self.exit_price_resolver = None
         self.cost_model = CostModel(config.cost)
         self.costs = cost_tracker or RealizedCostTracker(config.cost)
         self.state = PaperEngineState(
@@ -216,6 +243,7 @@ class PaperEngine:
             chf_rate_open=self._chf_rate(position_ts.date()),
         )
         self.state.positions[signal.ticker] = position
+        self.state.roll_counters(now_utc())
         self.state.trades_this_week += 1
         self._persist(position, epic)
 
@@ -307,6 +335,7 @@ class PaperEngine:
             currency=self.config.capital.trading_currency,
             chf_rate_open=self._chf_rate(position_ts.date()),
         )
+        self.state.roll_counters(now_utc())
         self.state.trades_this_week += 1
         self._persist(self.state.positions[signal.ticker], getattr(broker_position, "epic", None))
         log.info(
@@ -339,8 +368,36 @@ class PaperEngine:
         exit_price = price
         if position.broker_deal_id and not skip_broker:
             result = self.orders.close(position.broker_deal_id)
-            if result.status is OrderStatus.FILLED and result.filled_price:
-                exit_price = result.filled_price
+            if result.status is OrderStatus.FILLED:
+                if result.filled_price:
+                    exit_price = result.filled_price
+            else:
+                # Kapatma dolmadi. Pozisyon brokerda HALA aciksa yerelde
+                # 'kapandi' yazmak izlenmeyen hayalet pozisyon uretir:
+                # kayit/silme YAPMA, cagirana hata ver (dongu yakalar).
+                # Brokerda artik yoksa (stop/hedef/flatten) yerel kapanir.
+                try:
+                    hala_acik = any(
+                        p.broker_deal_id == position.broker_deal_id
+                        for p in self.broker.get_positions()
+                    )
+                except Exception as exc:  # noqa: BLE001 — bilmiyorsak kapatmayiz
+                    raise RuntimeError(
+                        f"{ticker} kapatma dolmadi ({result.status.value}) ve "
+                        f"broker pozisyonu dogrulanamadi: {exc}"
+                    ) from exc
+                if hala_acik:
+                    raise RuntimeError(
+                        f"{ticker} kapatma dolmadi ({result.status.value}: "
+                        f"{result.reject_reason}) — pozisyon brokerda acik"
+                    )
+                # Brokerda zaten kapanmis: girisi cikis saymak (PnL 0) yerine
+                # mutabakatin kullandigi GERCEKLESEN fiyat (enjekte edilir).
+                if exit_price is None and self.exit_price_resolver is not None:
+                    try:
+                        exit_price = float(self.exit_price_resolver(position)[0])
+                    except Exception:  # noqa: BLE001 — cozulemezse eski geri dusus
+                        log.exception("%s gerceklesen cikis fiyati cozulemedi", ticker)
         if exit_price is None:
             exit_price = position.entry_price
 
@@ -354,6 +411,7 @@ class PaperEngine:
         record = self._record(position, exit_price, reason)
         self.state.closed.append(record)
         self.state.equity += record.pnl_usd
+        self.state.roll_counters(now_utc())
         self.state.realized_pnl_today += record.pnl_usd
         self.state.realized_pnl_week += record.pnl_usd
         self.state.peak_equity = max(self.state.peak_equity, self.state.equity)
