@@ -23,9 +23,8 @@ jobs:
         run: pip install -r requirements-dev.txt
       - name: Lint (ruff)
         run: ruff check .
-      - name: Type check (mypy, non-blocking)
+      - name: Type check (mypy)
         run: mypy
-        continue-on-error: true
       - name: Tests
         run: pytest -m "not network" --cov=src --cov-fail-under=65
 

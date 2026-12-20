@@ -85,5 +85,5 @@ exclude_lines = [
 [tool.mypy]
 python_version = "3.12"
 ignore_missing_imports = true
-files = ["src/core", "src/risk"]
+files = ["src/core", "src/risk", "src/execution"]
 warn_unused_ignores = true

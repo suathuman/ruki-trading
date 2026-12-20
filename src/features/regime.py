@@ -11,6 +11,7 @@ sonra trend, geriye kalan yatay.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import cast
 
 import pandas as pd
 
@@ -108,7 +109,8 @@ def ema_aligned(ema9: float | None, ema21: float | None, ema50: float | None) ->
     """EMA'lar tek yonde sirali mi (Bolum 8.3 'EMA sirali')."""
     if None in (ema9, ema21, ema50) or any(pd.isna(x) for x in (ema9, ema21, ema50)):
         return None
-    return (ema9 > ema21 > ema50) or (ema9 < ema21 < ema50)
+    a, b, c = cast(float, ema9), cast(float, ema21), cast(float, ema50)  # None excluded above
+    return (a > b > c) or (a < b < c)
 
 
 def regime_series(

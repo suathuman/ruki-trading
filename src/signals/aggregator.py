@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
+from typing import cast
 
 from src.config.schema import Regime
 from src.core.types import Direction, MarketContext, Rationale, Signal
@@ -102,7 +103,7 @@ def _regime_multipliers(active_regimes: set | None = None) -> dict[Regime, float
     `active_regimes` verilirse muafiyet de hesaba katilir; verilmezse
     strateji hicbir rejim beyan etmemis gibi (en kotu durum) davranir.
     """
-    probe = [_RegimeProbe()]
+    probe = cast("list[Signal]", [_RegimeProbe()])
     declared = {_RegimeProbe.strategy: set(active_regimes or set())}
     return {
         regime: regime_fit_multiplier(probe, regime, declared)
