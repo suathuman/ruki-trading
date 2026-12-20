@@ -13,6 +13,8 @@ Commit messages in the history are written in Turkish; entries below are summari
 - 67 characterization tests for the position/trade stores and restart recovery
   (`position_store` and `trade_store` now at 100% line coverage).
 - 63 HTTP-level tests for the Capital.com adapter (coverage 41% -> 96%), no network.
+- 125 characterization tests for the orchestrator (coverage 52% -> 98%), pinning the
+  candidate gates, open path, in-flight locks, trailing stops, reconcile and lifecycle.
 - mypy type-checks `src/core`, `src/risk` and `src/execution`; blocking in CI.
 
 ### Changed

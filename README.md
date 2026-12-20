@@ -31,7 +31,7 @@ Auf dieser Seite stehen bewusst keine Renditezahlen. Was im Demobetrieb verdient
 
 ## Qualitätssicherung
 
-- **939 Tests** (pytest), ohne Netzwerk, Datenbank oder Broker-Zugang lauffähig. Testabdeckung 67 %, in der CI mit einer Untergrenze von 66 % erzwungen.
+- **1065 Tests** (pytest), ohne Netzwerk, Datenbank oder Broker-Zugang lauffähig. Testabdeckung 71 % (Orchestrator 98 %), in der CI mit einer Untergrenze von 70 % erzwungen.
 - **CI bei jedem Push:** Lint (ruff), Typprüfung (mypy für `core`, `risk`, `execution`), Tests mit Abdeckungsgrenze und eine Sicherheitsprüfung der Abhängigkeiten (pip-audit). Alle Schritte blockieren.
 - **Fehler im Live-Pfad werden zuerst mit einem fehlschlagenden Test belegt** und erst dann behoben; jede Korrektur wird unabhängig gegengelesen. Beispiele aus dem [CHANGELOG](CHANGELOG.md): eine Order mit unklarem Ergebnis (Timeout, HTTP 5xx) wird nicht erneut gesendet, sondern als offen markiert, damit keine Position doppelt entsteht; ein vom Broker abgelehnter Schließauftrag wird nicht mehr als geschlossen verbucht.
 - Zugangsdaten liegen nur in `.env` (nie im Repository); Laufzeitdaten des Demokontos werden nicht veröffentlicht. Siehe [SECURITY.md](SECURITY.md).
@@ -40,7 +40,7 @@ Auf dieser Seite stehen bewusst keine Renditezahlen. Was im Demobetrieb verdient
 
 - `src/` Datenanbindung, Signale, Strategien, Risikomodul, Orchestrator
 - `scripts/` Daten laden, Backtests, Ereignisstudien (`run_event_study.py`, `run_pead_study.py`), Messung gegen Placebo (`measure_edge.py`)
-- `tests/` 866 Testfunktionen in 68 Dateien, darunter ein Test gegen Blick in die Zukunft
+- `tests/` 990 Testfunktionen in 69 Dateien, darunter ein Test gegen Blick in die Zukunft
 - `config/` Grundkonfiguration und Umgebungen (`demo`, `paper`, `live`)
 
 Technik: Python 3.12, PostgreSQL, Redis, Docker.
