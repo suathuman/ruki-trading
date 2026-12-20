@@ -35,6 +35,7 @@ from src.execution.broker_base import (
     AccountSnapshot,
     Broker,
     BrokerError,
+    OrderNotSent,
     BrokerOrder,
     BrokerPosition,
     InstrumentInfo,
@@ -433,9 +434,33 @@ class CapitalComBroker(Broker):
         if request.order_type in (OrderType.LIMIT, OrderType.MARKETABLE_LIMIT):
             body["level"] = request.limit_price
 
-        resp = self._request(
-            "POST", "/api/v1/positions", json_body=body, limiter=self.limits.position
-        )
+        # Oturum POST'tan ONCE kurulur: burada patlarsa emir kesin gonderilmemistir.
+        try:
+            self._ensure_session()
+        except BrokerError as exc:
+            raise OrderNotSent(str(exc)) from exc
+
+        # Bu noktadan sonra herhangi bir istisna (Timeout/ConnectionError...) emrin
+        # brokere ULASMIS olabilecegi anlamina gelir: sonuc BILINMIYOR (PENDING).
+        try:
+            resp = self._request(
+                "POST", "/api/v1/positions", json_body=body, limiter=self.limits.position
+            )
+        except Exception as exc:  # noqa: BLE001
+            log.error("POST /positions sonucu BILINMIYOR (%s): %s", request.deal_reference, exc)
+            return OrderResult(
+                request.deal_reference, OrderStatus.PENDING,
+                reject_reason=f"sonuc bilinmiyor: {exc}",
+            )
+        if resp.status_code >= 500 or resp.status_code == 408:
+            # Sunucu hatasi/zaman asimi: emir islenmis OLABILIR => sonuc bilinmiyor.
+            # (429 = islenmedi, 4xx = reddedildi: asagida REJECTED kalir.)
+            log.error("POST /positions HTTP %s: sonuc BILINMIYOR (%s)", resp.status_code, request.deal_reference)
+            return OrderResult(
+                request.deal_reference, OrderStatus.PENDING,
+                reject_reason=f"sonuc bilinmiyor: HTTP {resp.status_code}: {resp.text[:200]}",
+                raw={"status_code": resp.status_code},
+            )
         if resp.status_code not in (200, 201):
             return OrderResult(
                 request.deal_reference, OrderStatus.REJECTED,
@@ -445,7 +470,11 @@ class CapitalComBroker(Broker):
 
         payload = resp.json() or {}
         broker_ref = payload.get("dealReference")
-        confirm = self.confirm_deal(broker_ref) if broker_ref else {}
+        try:
+            confirm = self.confirm_deal(broker_ref) if broker_ref else {}
+        except Exception as exc:  # noqa: BLE001 — emir gitti; onay alinamadi = PENDING
+            log.error("onay alinamadi (%s): %s", broker_ref, exc)
+            confirm = {}
         return self._result_from_confirmation(request, broker_ref, confirm)
 
     def confirm_deal(self, deal_reference: str) -> dict:
@@ -512,9 +541,13 @@ class CapitalComBroker(Broker):
                 reject_reason=f"kapatma reddedildi: {confirm.get('reason') or 'bilinmiyor'}",
                 raw=confirm,
             )
+        # Yalniz acik kabul (ACCEPTED/DELETED) FILLED'dir. Bos onay (alinamadi /
+        # referans yok), dealStatus'suz ya da taninmayan yanit BILINMIYOR demektir:
+        # PENDING doner, paper_engine pozisyonu get_positions ile dogrular.
+        accepted = str(confirm.get("dealStatus", "")).upper() in ("ACCEPTED", "DELETED")
         return OrderResult(
             deal_reference=ref,
-            status=OrderStatus.FILLED,
+            status=OrderStatus.FILLED if accepted else OrderStatus.PENDING,
             broker_deal_id=broker_deal_id,
             filled_size=float(confirm.get("size") or size or 0.0),
             filled_price=float(confirm["level"]) if confirm.get("level") is not None else None,
@@ -573,9 +606,18 @@ class CapitalComBroker(Broker):
         for item in (resp.json() or {}).get("positions", []) or []:
             pos = item.get("position", {})
             market = item.get("market", {})
+            deal_id = str(pos.get("dealId") or "")
+            if not deal_id:
+                # Gercek ama YONETILEMEYEN maruziyet olabilir: sessiz gecilmez.
+                log.error(
+                    "deal id'siz pozisyon girisi atlandi (YONETILEMEYEN MARUZIYET olabilir): "
+                    "epic=%s size=%s direction=%s",
+                    market.get("epic"), pos.get("size"), pos.get("direction"),
+                )
+                continue
             out.append(
                 BrokerPosition(
-                    broker_deal_id=str(pos.get("dealId", "")),
+                    broker_deal_id=deal_id,
                     epic=str(market.get("epic", "")),
                     ticker=str(market.get("epic", "")).split(".")[0],
                     direction=Direction.LONG if str(pos.get("direction", "")).upper() == "BUY" else Direction.SHORT,

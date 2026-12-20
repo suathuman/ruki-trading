@@ -25,6 +25,7 @@ from src.core.types import Direction, Quote, Signal
 from src.execution.broker_base import (
     Broker,
     BrokerError,
+    OrderNotSent,
     OrderRequest,
     OrderResult,
     OrderStatus,
@@ -170,18 +171,37 @@ class OrderManager:
         for attempt in range(1, self.cfg.max_retries + 1):
             try:
                 result = self.broker.place_order(request)
-            except BrokerError as exc:
+            except OrderNotSent as exc:
+                # Istek kesin gonderilmedi: kosulsuz yeniden denemek guvenli.
                 last_reason = f"broker hatasi: {exc}"
-                log.warning("emir denemesi %d basarisiz: %s", attempt, exc)
+                log.warning("emir denemesi %d gonderilemedi: %s", attempt, exc)
                 if attempt < self.cfg.max_retries:
                     self._sleep(self.cfg.base_backoff_seconds * (2 ** (attempt - 1)))
                 continue
+            except BrokerError as exc:
+                last_reason = f"broker hatasi: {exc}"
+                log.warning("emir denemesi %d basarisiz: %s", attempt, exc)
+                # Emir brokere ULASMIS olabilir. Brokerda bu epic icin pozisyon
+                # gorunuyorsa ya da okunamiyorsa SONUC BILINMIYOR: yeniden gonderme.
+                # SON denemede de bakilir: iptal kararindan once emrin gitmedigi dogrulanmali.
+                if self._may_have_been_placed(request):
+                    return self._unknown_outcome(request, attempt, last_reason, quote)
+                if attempt < self.cfg.max_retries:
+                    self._sleep(self.cfg.base_backoff_seconds * (2 ** (attempt - 1)))
+                continue
+            except Exception as exc:  # noqa: BLE001 — orn. requests.Timeout: POST'tan sonra olabilir
+                last_reason = f"sonuc bilinmiyor: {exc}"
+                log.error("emir sonucu BILINMIYOR (deneme %d): %s", attempt, exc)
+                return self._unknown_outcome(request, attempt, last_reason, quote)
 
             if result.status is OrderStatus.REJECTED:
                 last_reason = result.reject_reason or "broker reddi"
-                # Kalici redler (halted, bilinmeyen enstruman) tekrar denenmez.
-                if self._is_permanent_rejection(last_reason):
-                    return ExecutionOutcome(True, result, request, attempt, last_reason, quote)
+                # Kalici redler (halted, bilinmeyen enstruman) tekrar denenmez ve
+                # UCUSTAKI SAYILMAZ (submitted=False): emir kabul edilmedi.
+                status_code = (result.raw or {}).get("status_code")
+                server_side = isinstance(status_code, int) and status_code >= 500
+                if not server_side and self._is_permanent_rejection(last_reason):
+                    return ExecutionOutcome(False, result, request, attempt, last_reason, quote)
                 log.warning("emir reddedildi (deneme %d): %s", attempt, last_reason)
                 if attempt < self.cfg.max_retries:
                     self._sleep(self.cfg.base_backoff_seconds * (2 ** (attempt - 1)))
@@ -201,6 +221,23 @@ class OrderManager:
             f"{self.cfg.max_retries} deneme sonrasi iptal edildi: {last_reason}",
             quote,
         )
+
+    def _may_have_been_placed(self, request: OrderRequest) -> bool:
+        """Brokerda bu epic icin pozisyon var mi? Okunamazsa True (bilmiyoruz)."""
+        try:
+            return any(p.epic == request.epic for p in self.broker.get_positions())
+        except Exception as exc:  # noqa: BLE001
+            log.error("yeniden deneme oncesi pozisyonlar okunamadi: %s", exc)
+            return True
+
+    @staticmethod
+    def _unknown_outcome(
+        request: OrderRequest, attempt: int, reason: str, quote: Quote | None
+    ) -> ExecutionOutcome:
+        """Sonucu bilinmeyen emir: submitted=True + PENDING => orkestrator ucustaki
+        kilidi kurar, benimseme/mutabakat cozer. Yeniden GONDERILMEZ."""
+        result = OrderResult(request.deal_reference, OrderStatus.PENDING, reject_reason=reason)
+        return ExecutionOutcome(True, result, request, attempt, reason, quote)
 
     def _verify_protection(self, result: OrderResult, request: OrderRequest) -> None:
         """Dolan pozisyonun brokerda stop'u var mi (Bolum 24 kabul kriteri)."""

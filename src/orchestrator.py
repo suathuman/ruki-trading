@@ -2088,7 +2088,9 @@ class Orchestrator:
             return None
 
     def _portfolio_state(self, now: datetime) -> PortfolioState:
-        return self.paper.state.to_portfolio_state(self.config, now)
+        return self.paper.state.to_portfolio_state(
+            self.config, now, margin_rate_for=self.instruments.margin_rate_for
+        )
 
     def _position_dicts(self) -> list[dict]:
         out = []
@@ -2172,7 +2174,11 @@ class Orchestrator:
                 self.paper.close_position(ticker, "manual")
             except Exception:  # noqa: BLE001 — brokerda acik kalan pozisyon tum akisi dusurmez
                 log.exception("%s flatten sonrasi yerel kapanis basarisiz", ticker)
-        return f"{len(results)} pozisyon piyasa emriyle kapatildi."
+        kapanan = sum(1 for r in results if r.status is OrderStatus.FILLED)
+        msg = f"{kapanan} pozisyon piyasa emriyle kapatildi."
+        if kapanan < len(results):
+            msg += f" {len(results) - kapanan} pozisyon kapatilamadi/dogrulanamadi — brokeri kontrol et."
+        return msg
 
     # ------------------------------------------------------------------
     # Yasam dongusu

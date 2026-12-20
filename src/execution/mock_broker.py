@@ -26,6 +26,7 @@ from src.execution.broker_base import (
     AccountSnapshot,
     Broker,
     BrokerError,
+    OrderNotSent,
     BrokerOrder,
     BrokerPosition,
     InstrumentInfo,
@@ -111,7 +112,7 @@ class MockBroker(Broker):
 
     def _guard(self) -> None:
         if self.is_disconnected:
-            raise BrokerError("broker baglantisi kopuk (simule edildi)")
+            raise OrderNotSent("broker baglantisi kopuk (simule edildi)")
 
     # ---- piyasa ----
 

@@ -314,7 +314,9 @@ def test_place_order_201_de_kabul(code):
     assert res.status is OrderStatus.FILLED
 
 
-@pytest.mark.parametrize("code", [400, 401, 404, 429, 500, 503])
+# KASITLI DEGISIKLIK: 5xx/408 artik REJECTED degil PENDING (sonuc bilinmiyor);
+# bkz. tests/test_unknown_order_outcome.py.
+@pytest.mark.parametrize("code", [400, 401, 404, 429])
 def test_place_order_http_hatasi_rejected(code):
     b, http = _broker()
     http.add("GET", "/api/v1/confirms/x", FakeResp(200, {}))
@@ -327,11 +329,12 @@ def test_place_order_http_hatasi_rejected(code):
     assert not http.calls_to("GET", "/api/v1/confirms/o_123")
 
 
-def test_place_order_zaman_asimi_istisna_yayilir():
-    """Zaman asimi yakalanmaz; cagiran (orkestrator) idempotency ile ele alir."""
+def test_place_order_zaman_asimi_pending_doner():
+    """KASITLI DEGISIKLIK (eskiden istisna yayiliyordu): POST zaman asiminda emir
+    brokere ulasmis olabilir; sonuc BILINMIYOR => PENDING, cagiran ucustaki kilidi kurar."""
     b, http = _broker()
-    with pytest.raises(TimeoutError):
-        _place(b, http, None, post=TimeoutError("read timeout"))
+    res = _place(b, http, None, post=TimeoutError("read timeout"))
+    assert res.status is OrderStatus.PENDING
 
 
 def test_place_order_saatlik_limit_dolunca_istek_gonderilmez():
@@ -419,7 +422,7 @@ def test_affected_deals_secimi():
 def test_close_position_basarili_filled():
     b, http = _broker()
     http.add("DELETE", "/api/v1/positions/POS", FakeResp(200, {"dealReference": "c_1"}))
-    http.add("GET", "/api/v1/confirms/c_1", FakeResp(200, {"size": 2.0, "level": 105.25}))
+    http.add("GET", "/api/v1/confirms/c_1", FakeResp(200, {"dealStatus": "ACCEPTED", "size": 2.0, "level": 105.25}))
     res = b.close_position("POS")
     assert res.status is OrderStatus.FILLED
     assert res.broker_deal_id == "POS" and res.deal_reference == "c_1"
@@ -434,6 +437,7 @@ def test_close_position_kismi_boyut_govdede():
     res = b.close_position("POS", size=0.5)
     assert http.calls_to("DELETE", "/api/v1/positions/POS")[0]["json"] == {"size": 0.5}
     assert res.filled_size == 0.5 and res.filled_price is None
+    assert res.status is OrderStatus.PENDING  # onay yok -> bilinmiyor
 
 
 @pytest.mark.parametrize("code", [400, 404, 429, 500])
@@ -449,9 +453,30 @@ def test_close_position_hata_rejected_nedenli(code):
 def test_close_position_referanssiz_yanit_deal_id_ref_olur():
     b, http = _broker()
     http.add("DELETE", "/api/v1/positions/POS", FakeResp(200, {}))
-    http.add("GET", "/api/v1/confirms/POS", FakeResp(200, {"size": 1, "level": 3}))
+    http.add("GET", "/api/v1/confirms/POS", FakeResp(200, {"dealStatus": "ACCEPTED", "size": 1, "level": 3}))
     res = b.close_position("POS")
     assert res.deal_reference == "POS" and res.status is OrderStatus.FILLED
+
+
+@pytest.mark.parametrize("confirm", [
+    FakeResp(500),                                  # onay alinamadi
+    FakeResp(200, {"size": 1, "level": 3}),         # dealStatus yok
+    FakeResp(200, {"dealStatus": "WEIRD"}),         # taninmayan durum
+])
+def test_close_position_belirsiz_onay_pending_olur(confirm):
+    """KASITLI DEGISIKLIK: bos/eksik onay eskiden FILLED sayiliyordu."""
+    b, http = _broker()
+    http.add("DELETE", "/api/v1/positions/POS", FakeResp(200, {"dealReference": "c_1"}))
+    http.add("GET", "/api/v1/confirms/c_1", confirm)
+    assert b.close_position("POS").status is OrderStatus.PENDING
+
+
+@pytest.mark.parametrize("status", ["ACCEPTED", "DELETED", "deleted"])
+def test_close_position_kabul_durumlari_filled(status):
+    b, http = _broker()
+    http.add("DELETE", "/api/v1/positions/POS", FakeResp(200, {"dealReference": "c_1"}))
+    http.add("GET", "/api/v1/confirms/c_1", FakeResp(200, {"dealStatus": status, "level": 3}))
+    assert b.close_position("POS").status is OrderStatus.FILLED
 
 
 def test_close_position_onay_rejected_ise_filled_denmemeli():
@@ -507,12 +532,25 @@ def test_get_positions_http_hatasi_istisna():
         b.get_positions()
 
 
-def test_get_positions_eksik_alanli_giris_bos_kimlikle_gelir():
-    """Karakterizasyon: bozuk giris atlanmaz; bos deal id ile doner."""
+def test_get_positions_deal_id_siz_giris_atlanir(caplog):
+    """KASITLI DEGISIKLIK (eski karakterizasyon: bos deal id ile donerdi).
+
+    Deal id'siz giris uyarili atlanir; aksi halde mutabakat/kapatma/kill
+    switch '' uzerinde islem yapmaya calisirdi.
+    """
     b, http = _broker()
-    http.add("GET", "/api/v1/positions", FakeResp(200, {"positions": [{}]}))
-    (p,) = b.get_positions()
-    assert p.broker_deal_id == "" and p.epic == "" and p.size == 0.0
+    http.add("GET", "/api/v1/positions", FakeResp(200, {"positions": [
+        {},
+        {"position": {"dealId": "", "size": 1}, "market": {"epic": "BAD"}},
+        {"position": {"dealId": "OK", "size": 1}, "market": {"epic": "AAPL.US"}},
+    ]}))
+    with caplog.at_level("WARNING"):
+        out = b.get_positions()
+    assert [p.broker_deal_id for p in out] == ["OK"]
+    assert "deal id" in caplog.text
+    errors = [r for r in caplog.records if r.levelname == "ERROR"]
+    assert errors, "yonetilemeyen maruziyet ERROR olarak loglanmali"
+    assert any("BAD" in e.getMessage() and "size=1" in e.getMessage() for e in errors)
 
 
 def test_get_positions_sayisal_olmayan_boyut_istisna():

@@ -41,6 +41,16 @@ Commit messages in the history are written in Turkish; entries below are summari
 - Capital.com `close_position` reported FILLED whenever the DELETE returned HTTP 200, even if
   the deal confirmation said REJECTED (e.g. `MARKET_CLOSED`). It now returns REJECTED.
 - Kill-switch flattening now raises a critical alert for every position the broker did not close.
+- Unknown order outcomes (timeout, connection error, HTTP 5xx/408 after the request may have
+  left) no longer lead to a resubmit: the order is treated as pending and the symbol is locked
+  in-flight until the position appears or is ruled out. Previously a timed-out order could be
+  opened twice.
+- Permanent order rejections (halted, unknown instrument) no longer lock the symbol as in-flight.
+- Close confirmations without an explicit ACCEPTED/DELETED status are verified against open
+  positions instead of being assumed filled; a filled close without a price now uses the
+  realized exit price instead of booking PnL 0. `_flatten` reports only confirmed closes.
+- Used margin is computed with each instrument's margin rate instead of the default rate.
+- Broker positions without a deal id are logged as errors (possible unmanaged exposure).
 - The daily signal cap now resets on the ET trading day instead of the UTC date.
 
 ## [0.2.0] - 2026-09-15

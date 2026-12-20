@@ -24,6 +24,7 @@ gecmisi tarar; paper motor bugunu yasar.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 
@@ -118,15 +119,24 @@ class PaperEngineState:
                 self.trades_this_week = 0
             self._week_key = week
 
-    def to_portfolio_state(self, cfg: RukiConfig, at: datetime) -> PortfolioState:
+    def to_portfolio_state(
+        self,
+        cfg: RukiConfig,
+        at: datetime,
+        margin_rate_for: Callable[[str, float], float] | None = None,
+    ) -> PortfolioState:
+        """`margin_rate_for(ticker, default)` enstruman marjini verir (orn. kripto %50);
+        verilmezse her pozisyon icin default_margin_rate kullanilir."""
         self.roll_counters(at)
+        default_rate = cfg.risk.default_margin_rate
+        rate_of = margin_rate_for or (lambda _t, d: d)
         return PortfolioState(
             equity=self.equity,
             peak_equity=self.peak_equity,
             positions=[
                 OpenPosition(
                     p.signal.ticker, p.signal.direction, p.size, p.entry_price,
-                    p.stop, p.sector, p.entry_ts, cfg.risk.default_margin_rate,
+                    p.stop, p.sector, p.entry_ts, rate_of(p.signal.ticker, default_rate),
                 )
                 for p in self.positions.values()
             ],
@@ -391,13 +401,14 @@ class PaperEngine:
                         f"{ticker} kapatma dolmadi ({result.status.value}: "
                         f"{result.reject_reason}) — pozisyon brokerda acik"
                     )
-                # Brokerda zaten kapanmis: girisi cikis saymak (PnL 0) yerine
-                # mutabakatin kullandigi GERCEKLESEN fiyat (enjekte edilir).
-                if exit_price is None and self.exit_price_resolver is not None:
-                    try:
-                        exit_price = float(self.exit_price_resolver(position)[0])
-                    except Exception:  # noqa: BLE001 — cozulemezse eski geri dusus
-                        log.exception("%s gerceklesen cikis fiyati cozulemedi", ticker)
+        # Cikis fiyati hala bilinmiyorsa (FILLED ama onay seviyesi yok, ya da
+        # brokerda zaten kapanmis): girisi cikis saymak (PnL 0) yerine
+        # mutabakatin kullandigi GERCEKLESEN fiyat (enjekte edilir).
+        if exit_price is None and self.exit_price_resolver is not None:
+            try:
+                exit_price = float(self.exit_price_resolver(position)[0])
+            except Exception:  # noqa: BLE001 — cozulemezse eski geri dusus
+                log.exception("%s gerceklesen cikis fiyati cozulemedi", ticker)
         if exit_price is None:
             exit_price = position.entry_price
 

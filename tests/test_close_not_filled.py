@@ -54,3 +54,14 @@ def test_brokerda_kapaliysa_gerceklesen_cikis_fiyati_kullanilir(eng, config):  #
     e.exit_price_resolver = lambda position: (123.0, "broker gerceklesen")
     rec = e.close_position("AAPL", reason="time")
     assert rec.exit_price == 123.0
+
+
+def test_filled_kapatma_seviyesiz_ise_gerceklesen_cikis_fiyati_cozulur(eng, config):  # noqa: ANN001
+    """FILLED ama onay seviyesi yok: giris fiyatini cikis saymak (PnL 0) yerine resolver."""
+    e, broker = eng
+    _ac(e, config)
+    broker.close_position = lambda deal_id, size=None: OrderResult(
+        deal_id, OrderStatus.FILLED, broker_deal_id=deal_id, filled_price=None)
+    e.exit_price_resolver = lambda position: (123.0, "broker gerceklesen")
+    rec = e.close_position("AAPL", reason="time")
+    assert rec.exit_price == 123.0

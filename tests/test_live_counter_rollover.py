@@ -61,3 +61,24 @@ def test_geriye_giden_zaman_damgasi_sayaclari_silmez(config):  # noqa: ANN001
     # ve ileri donuste de (anahtar geri cevrilmedigi icin) sifirlama olmamali
     ps = s.to_portfolio_state(config, datetime(2026, 12, 15, 16, 0, tzinfo=UTC))
     assert (ps.realized_pnl_today, ps.realized_pnl_week, ps.trades_this_week) == (-100.0, -100.0, 3)
+
+
+def test_portfoy_durumu_enstruman_marj_oranini_kullanir(config):  # noqa: ANN001
+    """Acik pozisyonun marji default degil, enstrumanin orani ile hesaplanmali."""
+    from src.backtest.paper_engine import PaperPosition
+    from tests.conftest import make_signal
+
+    sig = make_signal(ticker="BTC", entry=100.0)
+    at = datetime(2026, 12, 14, 15, 0, tzinfo=UTC)
+    s = _state()
+    s.positions["BTC"] = PaperPosition(
+        signal=sig, size=1.0, requested_size=1.0, entry_price=100.0, expected_price=100.0,
+        entry_ts=at, stop=sig.stop_price, target=sig.target_price, sector=None,
+        broker_deal_id="D", entry_cost=0.0, spread_cost=0.0,
+    )
+    rates = {"BTC": 0.5}
+    ps = s.to_portfolio_state(config, at, margin_rate_for=lambda t, d: rates.get(t, d))
+    assert ps.positions[0].margin_rate == 0.5
+    # Bilinmeyen/verilmeyen: default'a duser.
+    ps2 = s.to_portfolio_state(config, at)
+    assert ps2.positions[0].margin_rate == config.risk.default_margin_rate

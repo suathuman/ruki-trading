@@ -236,6 +236,14 @@ class BrokerError(RuntimeError):
     pass
 
 
+class OrderNotSent(BrokerError):
+    """Hata, emir isteginin brokere GONDERILMESINDEN ONCE olustu (orn. oturum acilamadi).
+
+    Yalnizca bu hata icin emri koşulsuz yeniden denemek guvenlidir. Diger her
+    BrokerError'da emrin brokere ulasmis olma ihtimali vardir.
+    """
+
+
 class TrailingStopUnsupported(BrokerError):
     """Broker takip stopunu KENDISI yonetemiyor.
 
