@@ -12,6 +12,8 @@ Commit messages in the history are written in Turkish; entries below are summari
 - `CONTRIBUTING.md`, `SECURITY.md`, this changelog.
 - 67 characterization tests for the position/trade stores and restart recovery
   (`position_store` and `trade_store` now at 100% line coverage).
+- 63 HTTP-level tests for the Capital.com adapter (coverage 41% -> 96%), no network.
+- mypy type-checks `src/core`, `src/risk` and `src/execution`; blocking in CI.
 
 ### Changed
 - `pyproject.toml`: full project metadata, coverage and mypy configuration, `requires-python >=3.12`.
@@ -36,6 +38,9 @@ Commit messages in the history are written in Turkish; entries below are summari
   (`int(0.3 / 0.1) == 2`).
 - Failed time-exit closes are no longer suppressed after a clock step-back, and a persisting
   failure re-alerts every 6 hours.
+- Capital.com `close_position` reported FILLED whenever the DELETE returned HTTP 200, even if
+  the deal confirmation said REJECTED (e.g. `MARKET_CLOSED`). It now returns REJECTED.
+- Kill-switch flattening now raises a critical alert for every position the broker did not close.
 - The daily signal cap now resets on the ET trading day instead of the UTC date.
 
 ## [0.2.0] - 2026-09-15

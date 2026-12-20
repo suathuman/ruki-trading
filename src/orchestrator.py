@@ -49,7 +49,7 @@ from src.data.scanner import Scanner
 from src.data.stream import MarketStream
 from src.data.stream_client import CapitalStreamClient
 from src.data.universe import Universe
-from src.execution.broker_base import Broker
+from src.execution.broker_base import Broker, OrderStatus
 from src.execution.instrument_map import InstrumentMap
 from src.execution.mock_broker import MockBroker, MockMarket
 from src.execution.position_store import PositionStore, snapshot_to_signal
@@ -2184,8 +2184,18 @@ class Orchestrator:
         try:
             for order in self.broker.get_working_orders():
                 self.broker.cancel_order(order.broker_order_id)
+            basarisiz = []
             for position in self.broker.get_positions():
-                self.broker.close_position(position.broker_deal_id)
+                result = self.broker.close_position(position.broker_deal_id)
+                if getattr(result, "status", None) is not OrderStatus.FILLED:
+                    basarisiz.append(
+                        f"{position.ticker}: {getattr(result, 'reject_reason', None) or 'dolmadi'}"
+                    )
+            if basarisiz:
+                self.notifier.critical(
+                    "kill switch: kapatilamayan pozisyon(lar) — brokeri MANUEL kontrol et: "
+                    + "; ".join(basarisiz)
+                )
         except Exception:  # noqa: BLE001
             log.exception("kill switch temizligi kismen basarisiz — MANUEL KONTROL GEREKLI")
             self.notifier.critical(

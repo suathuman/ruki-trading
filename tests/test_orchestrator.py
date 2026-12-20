@@ -277,6 +277,26 @@ def test_kill_switch_pozisyonlari_kapatir(orchestrator):
     assert not orchestrator.broker.get_positions(), "kill switch pozisyonlari kapatmadi"
 
 
+def test_kill_switch_reddedilen_kapanisi_alarmla_bildirir(orchestrator):
+    """Kill switch kapanisi reddedilirse (orn. piyasa kapali) bu sessizce gecmemeli."""
+    from src.execution.broker_base import OrderRequest, OrderResult, OrderStatus, OrderType
+
+    orchestrator.broker.place_order(
+        OrderRequest(
+            deal_reference="TEST2", epic="AAPL", ticker="AAPL",
+            direction=Direction.LONG, size=1.0, order_type=OrderType.MARKET,
+            stop_price=96.0, take_profit=107.0,
+        )
+    )
+    orchestrator.broker.close_position = lambda deal_id, size=None: OrderResult(
+        deal_id, OrderStatus.REJECTED, reject_reason="MARKET_CLOSED",
+    )
+    alarmlar = []
+    orchestrator.notifier.critical = lambda text, source="": alarmlar.append(text)
+    orchestrator.kill.manual()
+    assert any("MARKET_CLOSED" in a for a in alarmlar), alarmlar
+
+
 def test_watchdog_takilmayi_yakalar():
     """Bolum 11.7/3: ana dongu 60 sn yanitsizsa kill switch."""
     from src.risk.killswitch import TriggerSource, Watchdog

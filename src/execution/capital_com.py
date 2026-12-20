@@ -501,6 +501,17 @@ class CapitalComBroker(Broker):
         payload = resp.json() or {}
         ref = payload.get("dealReference", broker_deal_id)
         confirm = self.confirm_deal(ref) if ref else {}
+        # HTTP 200 yalniz istegin alindigini soyler; kapanmayi onay belirler.
+        # Onay acikca REJECTED derse (orn. MARKET_CLOSED) pozisyon brokerda
+        # hala acik: FILLED dersek ust katman hayalet kapanis kaydeder.
+        if str(confirm.get("dealStatus", "")).upper() == "REJECTED":
+            return OrderResult(
+                deal_reference=ref,
+                status=OrderStatus.REJECTED,
+                broker_deal_id=broker_deal_id,
+                reject_reason=f"kapatma reddedildi: {confirm.get('reason') or 'bilinmiyor'}",
+                raw=confirm,
+            )
         return OrderResult(
             deal_reference=ref,
             status=OrderStatus.FILLED,
