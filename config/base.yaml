@@ -1,0 +1,169 @@
+# ============================================================
+# RUKI — temel config (Bolum 23)
+# Ortam dosyalari (demo/paper/live.yaml) bunun uzerine biner.
+# ============================================================
+environment: paper              # demo | paper | live
+system_name: ruki
+timezone_display: Europe/Zurich # ic mantik HER ZAMAN UTC; bu sadece rapor icin
+
+capital:
+  initial_equity_usd: 2000
+  broker: mock                  # mock | capital_com | alpaca
+  base_currency: CHF
+  trading_currency: USD
+  # KARAR (plan, acik nokta 3): Kova A Faz 4'te kapali.
+  # CFD'de haftalarca pozisyon tutmak kaldiracsiz bir portfoy kovasinda
+  # saf gecelik finansman maliyetidir (Bolum 11.6 vs 9.2 celiskisi).
+  sleeve_a_pct: 0.0             # portfoy, kaldiracsiz — KAPALI
+  sleeve_b_pct: 1.0             # aktif
+
+risk:
+  risk_per_trade_pct: 0.01           # 20 $
+  max_daily_loss_pct: 0.02           # 40 $
+  max_weekly_loss_pct: 0.04          # 80 $
+  max_drawdown_pct: 0.10             # 200 $ -> TAM DURUS
+  max_concurrent_positions: 3
+  max_margin_used_pct: 0.40          # broker marji / ozkaynak, marj tamponu %60
+  max_positions_per_sector: 2
+  max_trades_per_week: 8
+  atr_stop_multiple: 1.75
+  default_margin_rate: 0.20          # enstruman bilinmiyorsa muhafazakar varsayilan (5:1)
+  min_stop_distance_pct: 0.005       # anormal dar stop korumasi
+  max_correlation_for_new: 0.85      # bu ustu korelasyonda yeni pozisyon yok
+
+leverage:
+  max_leverage: 1.0                  # gross notional / equity — Faz 5'e kadar kapali
+  base_leverage: 1.0
+  confidence_band: [0.7, 1.4]
+  vol_target_annual: 0.15
+  calibration_min_trades: 200        # bu sayiya kadar guven kaldiraca DOKUNMAZ
+  drawdown_ladder:
+    - {dd: 0.02, mult: 1.00}
+    - {dd: 0.04, mult: 0.75}
+    - {dd: 0.06, mult: 0.50}
+    - {dd: 0.08, mult: 0.25}
+    - {dd: 1.00, mult: 0.00}
+  increase_cadence_days: 30
+  increase_requires_manual_approval: true
+  decrease_immediate: true
+
+blackouts:
+  earnings_days_before: 2
+  earnings_days_after: 1
+  macro_minutes_before: 30
+  macro_minutes_after: 15
+  session_open_minutes: 5
+  session_close_minutes: 10
+
+universe:
+  # 300 -> 800: EVREN GENISLEDI (195 -> 740 sembol).
+  #
+  # Bu sayi TARAMA limitidir, akis limiti degil. Ikisi farkli sey ve
+  # karistirilmasi genislemeyi bosa cikarir:
+  #
+  #   max_symbols_scanned   : kac sembolun GUNLUK MUMU okunur
+  #                           -> veritabanindan, brokerden degil
+  #   max_symbols_streamed  : kac sembolun CANLI kotasyonu izlenir
+  #                           -> brokerin SERT limiti (40), degismez
+  #
+  # Sinyaller gunluk mumlardan uretilir; canli kotasyon yalnizca emir
+  # gondermeden onceki son kontrolde gerekir. Yani 740 sembol taranip
+  # en iyi 40'i izlenebilir — tarayici zaten stratejinin atesledigi
+  # sembolleri sabitliyor.
+  #
+  # MALIYETI OLCULDU (2026-09-14): 33 ms/sembol, 740 sembol ~21 saniye.
+  # Tarama araligi 300 saniye, yani rahat sigar.
+  max_symbols_scanned: 800
+  max_symbols_streamed: 40           # Capital.com WS limiti
+  price_min_usd: 10
+  price_max_usd: 300
+  min_daily_volume_usd: 20000000
+  exclude: [OTC, penny]
+  require_tradable_epic: true        # Capital.com'da CFD'si yoksa sinyal uretemez
+
+signals:
+  confluence_threshold: 0.65
+  require_llm_approval: false        # v1'de LLM yok
+  max_signals_per_day: 2
+
+cost:
+  min_edge_to_cost_ratio: 3.0
+  slippage_model: atr_based
+  track_realized_slippage: true
+  strategy_penalty_threshold: 1.5    # model x1.5'i asarsa agirlik duser
+  penalty_weeks_to_disable: 3
+  default_spread_pct: 0.001          # gidis-donusun yarisi her yonde
+  overnight_financing_annual: 0.075  # nominal uzerinden yillik, gunluk tahakkuk
+  borrow_fee_annual: 0.01            # aciga satista
+  fx_conversion_pct: 0.005           # CHF <-> USD
+
+data:
+  primary: yfinance                  # anahtarsiz calisir; alpaca anahtar gelince oncelik alir
+  backup: yfinance
+  max_staleness_seconds: 5
+  max_spread_multiple: 3.0
+  max_price_deviation_pct: 0.30
+  scan_interval_seconds: 300
+  news_sources: [edgar, businesswire, globenewswire, prnewswire]
+
+execution:
+  preferred_horizon: swing
+  order_type: marketable_limit
+  bracket_required: true
+  cfd_only: true                     # gercek hisse modunda SL/TP konamiyor
+  reconcile_interval_seconds: 60
+  max_order_retries: 3
+  marketable_limit_offset_pct: 0.001
+
+validation:
+  trust_capital_demo_pnl: false      # demo slipaji yok sayiyor (Bolum 15.3)
+  own_paper_engine_required: true
+  min_paper_trades: 100
+  max_backtest_paper_divergence: 0.20
+  max_paper_live_divergence: 0.25
+
+reflect:
+  min_cases_for_param_change: 30
+  min_trades_to_kill_strategy: 50
+  min_trades_to_reweight: 40
+  param_change_cadence_days: 28
+  single_trade_influence: 0          # asla
+
+learn:
+  enabled: false                     # Faz 6
+  min_sample_per_hypothesis: 200
+  min_profit_factor: 1.3
+  multiple_testing_correction: deflated_sharpe
+
+# NOT (Bolum 10): "Agirliklar backtest performansina gore belirlenir, elle degil."
+# Asagidakiler BASLANGIC degerleridir; Faz 1 walk-forward sonuclariyla
+# yeniden turetilecek.
+#
+# mean_reversion agirligi 0.8'den 1.0'a cikarildi. Sebebi performans degil
+# YAPISAL bir kusur: skor = agirlik x guven ve mean_reversion'in guven
+# tavani 0.80. 0.8 x 0.80 = 0.64 < esik 0.65 oldugu icin bu strateji tek
+# basina MATEMATIKSEL OLARAK hicbir zaman sinyal uretemiyordu — yani hic
+# test edilmemisti. Sinyal birlestirici bu durumu artik baslangicta
+# gurultulu sekilde bildiriyor (assert_no_mute_strategies).
+strategies:
+  # NOT: ikisinin de OLCULEN beklentisi negatif (trend_breakout
+  # -0.3032R, mean_reversion -0.2848R; ikisi de plasebodan kotu).
+  # Burada acik kalmalari PAPER motorunda olculebilmeleri icindir —
+  # olcumun yapildigi yer orasidir.
+  #
+  # CANLIYA GECEMEZLER: `_measured_negative_strategies_are_demo_only`
+  # live ortaminda bunlari reddeder.
+  trend_breakout:  { enabled: true,  weight: 1.0 }
+  mean_reversion:  { enabled: true,  weight: 1.0 }
+  momentum_rank:   { enabled: false, weight: 0.9 }
+  news_reaction:   { enabled: false, weight: 0.7 }
+  core_portfolio:  { enabled: false, weight: 1.0 }   # Kova A kapali
+  # SHADOW MODE: olculen tek gercek sinyal, ama maliyet kapisini (3x)
+  # henuz gecmedi (gercek hissede 2.40x). Belirleyici bilinmeyen slipaj
+  # ve o OLCULMELI (Bolum 13.4). Paper motorunda kosar, canliya gitmez.
+  earnings_drift:  { enabled: false, weight: 1.0 }
+
+monitoring:
+  daily_report_time: "23:00"
+  weekly_report_day: "sunday"
+  watchdog_timeout_seconds: 60

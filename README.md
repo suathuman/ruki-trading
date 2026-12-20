@@ -1,0 +1,53 @@
+# RUKI
+
+Ein ereignisgesteuertes Forschungssystem für Aktienmärkte. RUKI prüft Handelsideen mit Backtests und Placebo-Vergleichen, bevor sie handeln dürfen. Ein Risikomodul am Ende der Kette kann jede Order stoppen.
+
+Seit dem 6. September 2026 läuft RUKI auf einem Demokonto mit virtuellem Geld. In dieser Phase wird die Technik geprüft (Verbindung, Wiederaufbau nach Abbrüchen, Abgleich mit dem Broker), nicht der Gewinn.
+
+Projektseite: https://suathuman.ch/projekte/ruki/ · Türkische Dokumentation: [README.tr.md](README.tr.md) · Spezifikation (Türkisch): [ruki-proje-spesifikasyonu.md](ruki-proje-spesifikasyonu.md)
+
+## Drei Regeln, im Code erzwungen
+
+1. Das Risikomodul steht am Ende der Kette und hat ein absolutes Vetorecht. Eine Position entsteht nur über `RiskDecision.approved`; einen anderen Codeweg gibt es nicht.
+2. Was das System selbst lernt oder vorschlägt, geht nie direkt in Betrieb: zuerst Backtest, dann statistische Schwelle, dann Schattenbetrieb.
+3. Derselbe `evaluate()`-Code läuft im Backtest, im Testbetrieb und im echten Betrieb.
+
+## Welche Strategie handeln darf, entscheidet die Messung
+
+Gemessen wird gegen zufällig gewählte Einstiege unter denselben Bedingungen (Placebo). Begründung und Messwerte stehen als Kommentar in [`config/demo.yaml`](config/demo.yaml).
+
+| Strategie | t gegen Placebo | Entscheid |
+| --- | ---: | --- |
+| Trendausbruch | −4,40 (15 Min.) / −2,36 (Tagesdaten 2018–2026) | abgeschaltet |
+| Mean Reversion | −2,58 (15 Min.) / +6,22 (Tagesdaten) | eingeschaltet, Gewinn liegt fast ganz im Extrembereich, Hebel begrenzt |
+| Kursdrift nach Quartalszahlen | +2,13 | eingeschaltet |
+| Insiderkäufe mehrerer Personen | +2,06 | eingeschaltet als Kandidat; Bonferroni-Korrektur für 8 Signale nicht bestanden |
+
+Auf dieser Seite stehen bewusst keine Renditezahlen. Was im Demobetrieb verdient oder verloren wird, ist keine Messung.
+
+## Aufbau
+
+- `src/` Datenanbindung, Signale, Strategien, Risikomodul, Orchestrator
+- `scripts/` Daten laden, Backtests, Ereignisstudien (`run_event_study.py`, `run_pead_study.py`), Messung gegen Placebo (`measure_edge.py`)
+- `tests/` 722 Testfunktionen in 58 Dateien, darunter ein Test gegen Blick in die Zukunft
+- `config/` Grundkonfiguration und Umgebungen (`demo`, `paper`, `live`)
+
+Technik: Python 3.12, PostgreSQL, Redis, Docker.
+
+## Ausprobieren
+
+```bash
+python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt
+cp .env.example .env
+docker compose up -d postgres redis
+.venv/bin/alembic upgrade head
+.venv/bin/python scripts/download_history.py --years 6
+.venv/bin/python scripts/run_backtest.py --start 2021-01-01
+.venv/bin/pytest
+```
+
+Für Daten der US-Börsenaufsicht SEC verlangt EDGAR einen User-Agent mit Kontaktadresse: `EDGAR_USER_AGENT` in `.env` setzen. Marktdaten und Laufzeitdaten (`data/`, `logs/`) sind nicht im Repository.
+
+## Hinweis
+
+Forschungs- und Lernprojekt. Keine Anlageberatung. Entwickelt mit Unterstützung von KI-Werkzeugen, vor allem Claude Code.

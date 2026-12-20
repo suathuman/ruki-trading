@@ -1,0 +1,33 @@
+# secrets
+.env
+.env.*
+!.env.example
+
+# python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+.hypothesis/
+.coverage
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+
+# data
+data/*.db
+data/*.duckdb
+data/cache/
+data/history/
+*.csv
+!tests/fixtures/*.csv
+
+# runtime
+logs/
+*.log
+.DS_Store
+
+# runtime
+data/heartbeat

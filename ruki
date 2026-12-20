@@ -1,0 +1,74 @@
+#!/bin/bash
+# Ruki kisayolu — proje sanal ortamini ve demo modunu otomatik kurar.
+#
+# Sistemde "python" komutu yok; proje kendi venv'ini kullaniyor
+# (.venv/bin/python). Her komutun basina o yolu yazmak yerine:
+#
+#     ./ruki setup_keys        -> anahtar girisi
+#     ./ruki check_env         -> ne eksik
+#     ./ruki verify_demo --with-order
+#     ./ruki status            -> "ben yokken ne oldu"
+#     ./ruki demo_plan         -> neredeyiz
+#     ./ruki control --killswitch
+#     ./ruki start             -> sistemi baslat
+#     ./ruki dashboard         -> gorsel panel
+
+set -e
+
+# SEMBOLIK BAGLANTIYI COZ.
+#
+# Betik ~/.local/bin/ruki uzerinden cagrilabilir; o durumda
+# dirname "$0" baglantinin bulundugu klasoru verir, projeyi degil.
+# Sonuc: ".venv/bin/python bulunamadi".
+#
+# readlink -f macOS'un varsayilan coreutils'inde yok; dongu ile cozulur.
+TARGET="$0"
+while [ -L "$TARGET" ]; do
+    LINK=$(readlink "$TARGET")
+    case "$LINK" in
+        /*) TARGET="$LINK" ;;
+        *)  TARGET="$(dirname "$TARGET")/$LINK" ;;
+    esac
+done
+cd "$(dirname "$TARGET")"
+
+PYTHON=".venv/bin/python"
+if [ ! -x "$PYTHON" ]; then
+    echo "HATA: $PYTHON bulunamadi. Sanal ortam kurulu mu?"
+    exit 1
+fi
+
+# .env'deki RUKI_ENV gecerli; yoksa demo.
+if [ -f .env ]; then
+    ENV_VALUE=$(grep '^RUKI_ENV=' .env 2>/dev/null | cut -d= -f2 || true)
+fi
+export RUKI_ENV="${RUKI_ENV:-${ENV_VALUE:-demo}}"
+
+COMMAND="${1:-status}"
+shift || true
+
+case "$COMMAND" in
+    start)
+        exec "$PYTHON" -m src.orchestrator --env "$RUKI_ENV" "$@"
+        ;;
+    dashboard)
+        exec .venv/bin/streamlit run src/monitoring/dashboard.py "$@"
+        ;;
+    test)
+        exec "$PYTHON" -m pytest -q "$@"
+        ;;
+    *)
+        SCRIPT="scripts/${COMMAND}.py"
+        if [ ! -f "$SCRIPT" ]; then
+            echo "Bilinmeyen komut: $COMMAND"
+            echo
+            echo "Kullanilabilir:"
+            ls scripts/*.py | sed 's|scripts/||; s|\.py$||' | sed 's/^/  /'
+            echo "  start        sistemi baslat"
+            echo "  dashboard    gorsel panel"
+            echo "  test         test paketi"
+            exit 1
+        fi
+        exec "$PYTHON" "$SCRIPT" "$@"
+        ;;
+esac

@@ -1,0 +1,181 @@
+"""Kanonik hipotez kumeleme (Bolum 16.2 adim 3).
+
+  "5.000 video -> ~80-150 kanonik hipotez (ayni fikrin 40 farkli adi tek
+   kayda iner)"
+
+Bolum 16.1'in gozlemi: "5.000 video izlesen ~80 farkli fikir cikar.
+Hepsi zaten Bulkowski, Murphy, Elder, Al Brooks kitaplarinda yazili."
+
+Tekillestirme sadece bir verimlilik meselesi degil, ISTATISTIKSEL bir
+zorunluluktur: ayni hipotezi 40 farkli adla test etmek, coklu test
+sayacini (n_trials) yapay olarak sisirir ve Deflated Sharpe esigini
+gereksiz yere yukseltir — yani gercek edge'leri de eler.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+
+from src.learn.extract import HypothesisSpec
+
+# Ayni fikrin farkli adlari — kanonik ada indirgenir.
+SYNONYM_GROUPS: dict[str, set[str]] = {
+    "boga bayragi": {"boga bayragi", "boga flamasi", "yukselen bayrak", "bull pennant", "boga pennant"},
+    "ayi bayragi": {"ayi bayragi", "ayi flamasi", "alcalan bayrak", "bear pennant"},
+    "kirilim": {"kirilim", "breakout", "direnc kirilimi", "seviye kirilimi", "donchian kirilimi"},
+    "geri cekilme": {"geri cekilme", "pullback", "throwback", "retest", "geri test"},
+    "hareketli ortalama kesisimi": {
+        "hareketli ortalama kesisimi", "altin kesisim", "olum kesisimi",
+        "ema kesisimi", "sma kesisimi", "ma crossover",
+    },
+    "ortalamaya donus": {"ortalamaya donus", "mean reversion", "asiri satim", "asiri alim", "bant sekmesi"},
+    "momentum": {"momentum", "goreli guc", "relative strength", "trend takibi"},
+    "uyumsuzluk": {"uyumsuzluk", "rsi uyumsuzlugu", "macd uyumsuzlugu", "divergence"},
+    "bosluk stratejisi": {"bosluk doldurma", "gap fill", "gap and go", "bosluk kirilimi"},
+    "acilis araligi": {"acilis araligi kirilimi", "opening range breakout", "orb"},
+}
+
+# Kelime -> kanonik ad haritasi (tek seferde kurulur).
+_CANONICAL_LOOKUP: dict[str, str] = {
+    alias: canonical for canonical, aliases in SYNONYM_GROUPS.items() for alias in aliases
+}
+
+_STOPWORDS = {"ve", "ile", "bir", "the", "and", "with", "for", "of", "a", "an"}
+
+
+@dataclass
+class CanonicalHypothesis:
+    """Ayni fikrin tum varyantlarini tasiyan tek kayit."""
+
+    canonical_key: str
+    isim: str
+    variants: list[HypothesisSpec] = field(default_factory=list)
+
+    @property
+    def occurrence_count(self) -> int:
+        """Kac farkli kaynakta gecti.
+
+        DIKKAT: bu sayi bir KANIT DEGILDIR. Bolum 16.1'in secilim
+        yanliligi uyarisi: "Kimse 'sistemim %60 kaybettirdi' videosu
+        cekmiyor." Bir fikrin cok tekrarlanmasi dogru oldugunu degil,
+        POPULER oldugunu gosterir. Yalnizca onceliklendirme icin.
+        """
+        return len(self.variants)
+
+    @property
+    def source_types(self) -> set[str]:
+        return {v.kaynak_turu for v in self.variants}
+
+    @property
+    def has_academic_source(self) -> bool:
+        """Akademik kaynak varsa once test edilir — kaliteli kanit onceligi."""
+        return "academic_paper" in self.source_types
+
+    @property
+    def claimed_success_range(self) -> tuple[float, float] | None:
+        """Iddia edilen basari oranlarinin araligi.
+
+        Genis bir aralik (ornegin %55-%90) tek basina bir uyaridir:
+        ayni formasyon icin herkesin farkli sayi soylemesi, sayilarin
+        olculmedigini gosterir (Bolum 16.1: "Sayilar uydurma").
+        """
+        claims = [v.iddia_edilen_basari for v in self.variants if v.iddia_edilen_basari is not None]
+        return (min(claims), max(claims)) if claims else None
+
+    @property
+    def primary(self) -> HypothesisSpec:
+        """En bilgi dolu varyant (detektor uretimi bunun uzerinden yapilir)."""
+        return max(self.variants, key=lambda v: (v.guven, len(v.giris) + len(v.cikis)))
+
+    def as_dict(self) -> dict:
+        claims = self.claimed_success_range
+        return {
+            "canonical_key": self.canonical_key,
+            "isim": self.isim,
+            "varyant_sayisi": self.occurrence_count,
+            "kaynak_turleri": sorted(self.source_types),
+            "iddia_edilen_basari_araligi": list(claims) if claims else None,
+            "spec": self.primary.as_dict(),
+        }
+
+
+def normalise_name(name: str) -> str:
+    """Adi kanonik anahtara indirger."""
+    cleaned = re.sub(r"[^\w\s]", " ", (name or "").lower())
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    if cleaned in _CANONICAL_LOOKUP:
+        return _CANONICAL_LOOKUP[cleaned]
+    for alias, canonical in _CANONICAL_LOOKUP.items():
+        if alias in cleaned:
+            return canonical
+    tokens = [t for t in cleaned.split() if t not in _STOPWORDS]
+    return " ".join(sorted(tokens)) or cleaned
+
+
+def token_similarity(a: str, b: str) -> float:
+    """Jaccard benzerligi — ayni fikrin farkli ifadelerini yakalar."""
+    ta = {t for t in re.split(r"\W+", (a or "").lower()) if t and t not in _STOPWORDS}
+    tb = {t for t in re.split(r"\W+", (b or "").lower()) if t and t not in _STOPWORDS}
+    if not ta or not tb:
+        return 0.0
+    return len(ta & tb) / len(ta | tb)
+
+
+def deduplicate(
+    specs: list[HypothesisSpec], similarity_threshold: float = 0.6
+) -> list[CanonicalHypothesis]:
+    """Hipotezleri kanonik kumelere indirger.
+
+    Iki asamali: once bilinen es anlamlilar (kesin eslesme), sonra
+    kalanlar icin giris kosulu benzerligi. Ikinci asama muhafazakar:
+    esik yuksek tutulur, cunku farkli iki hipotezi birlestirmek onlari
+    ayri test etmemekten daha kotudur.
+    """
+    clusters: dict[str, CanonicalHypothesis] = {}
+
+    for spec in specs:
+        key = normalise_name(spec.isim)
+        if key in clusters:
+            clusters[key].variants.append(spec)
+            continue
+
+        # Zaten var olan bir kumeye yeterince benziyor mu?
+        merged = False
+        for existing in clusters.values():
+            if token_similarity(spec.giris, existing.primary.giris) >= similarity_threshold:
+                existing.variants.append(spec)
+                merged = True
+                break
+        if not merged:
+            clusters[key] = CanonicalHypothesis(canonical_key=key, isim=spec.isim, variants=[spec])
+
+    # Akademik kaynakli ve cok tekrarlanan hipotezler once test edilir.
+    return sorted(
+        clusters.values(),
+        key=lambda c: (c.has_academic_source, c.occurrence_count),
+        reverse=True,
+    )
+
+
+def dedupe_summary(clusters: list[CanonicalHypothesis], input_count: int) -> str:
+    lines = [
+        f"TEKILLESTIRME: {input_count} ham iddia -> {len(clusters)} kanonik hipotez",
+        "─" * 66,
+    ]
+    for c in clusters[:15]:
+        claims = c.claimed_success_range
+        claim_text = ""
+        if claims:
+            if claims[1] - claims[0] > 0.15:
+                claim_text = (
+                    f"  iddia %{claims[0] * 100:.0f}-%{claims[1] * 100:.0f} "
+                    "← genis aralik: sayilar olculmemis"
+                )
+            else:
+                claim_text = f"  iddia %{claims[0] * 100:.0f}"
+        academic = " [akademik kaynak]" if c.has_academic_source else ""
+        lines.append(f"  {c.isim:<28s} {c.occurrence_count:3d} varyant{academic}{claim_text}")
+    if len(clusters) > 15:
+        lines.append(f"  ... ve {len(clusters) - 15} hipotez daha")
+    return "\n".join(lines)

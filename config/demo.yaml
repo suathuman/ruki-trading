@@ -1,0 +1,804 @@
+# ══════════════════════════════════════════════════════════════════════
+# FAZ 3b — Capital.com DEMO. 2.000 $ ile baslangic.
+# ══════════════════════════════════════════════════════════════════════
+#
+# Bolum 22, Faz 3b'nin amaci: "Sadece API entegrasyonu, baglanti kopma,
+# token yenileme, mutabakat testleri. PnL'ine BAKILMAZ."
+#
+# ─── STRATEJI SECIMI OLCUME DAYANIR ─────────────────────────────────
+#
+# base.yaml'da trend_breakout ve mean_reversion ACIK geliyor. Ikisi de
+# BURADA KAPATILDI cunku olculdukleri sonuc su (n=1.784 ve n=587,
+# scripts/measure_edge.py ile tekrar uretilebilir):
+#
+#     strateji          beklenti      PF   kazanma   plaseboya karsi
+#     trend_breakout     -0.1366    0.73     %31.8   t=-4.40
+#     mean_reversion     -0.1526    0.81     %30.5   t=-2.58
+#
+#   Ikisi de RASTGELE GIRISTEN daha kotu. Negatif beklentili bir
+#   strateji hicbir pozisyon boyutuyla kara gecmez; demo'da calistirmak
+#   yalnizca "sistem calisiyor mu" sorusunu "sistem para kaybediyor"
+#   cevabiyla karistirir.
+#
+#   Kapatmak bir tercih degil, olcumun sonucudur. Acmak icin once
+#   measure_edge.py'de pozitif beklenti gostermeleri gerekir.
+#
+# ─── ACIK OLAN TEK STRATEJI ─────────────────────────────────────────
+#
+#   earnings_drift (v0.1.0): olculen tek POZITIF edge.
+#       beklenti +0.0296R, plaseboyu t=+2.13 ile geciyor
+#       maliyet kapisini gercek hissede geciyor (3.66x)
+#       Bonferroni'yi GECMIYOR (p=0.033 -> duzeltilmis 0.82)
+#
+#   Son satir onemli: edge'in gercek oldugu ISPATLANMIS DEGIL. Bu
+#   yuzden risk seviyesi dusuk tutuluyor (asagi bakiniz) ve demo'nun
+#   asil isi PnL uretmek degil VERI TOPLAMAK.
+#
+# ─── RISK SEVIYESI: %6 — BUYUMEYI MAKSIMIZE EDEN AYAR ───────────────
+#
+#   ONCEKI AYAR %30'DU ve gerekcesi suydu:
+#       "sistemi direk ilk ay min 10x yapicak sekilde ayarla."
+#       target_seek.py, P(ay sonu >= 10x)'i MAKSIMIZE eden oran olarak
+#       %30'u buldu: 10x sansi %6.17, iflas %52.8.
+#
+#   O ARAMA YANLIS SORUYU SORUYORDU. "10x'e ulasma olasiligini
+#   maksimize et" ile "kari maksimize et" ayni sey degildir; ikincisi
+#   bilesik buyume oranini, yani E[ln(1+f*R)]'yi maksimize etmektir.
+#   Ayni %30 ayari, ikinci soruya gore olculdugunde:
+#
+#       edge OLCULDUGU GIBI gercekse  -> aylik  -%2.97
+#       edge yarisi kadarsa           -> aylik  -%7.80
+#       edge hic yoksa                -> aylik -%12.43
+#
+#   Yani %30, POZITIF BIR EDGE'I NEGATIF BUYUMEYE ceviriyordu. Bu bir
+#   gorus degil, olculen 170 islemin dagilimindan cikan aritmetiktir
+#   (tam tablo asagida, `risk:` blogunda).
+#
+#   %6 ise ayni tabloda:
+#       edge gercekse +%1.47 | yarisi +%0.47 | hic yoksa -%0.52
+#   Tam Kelly (%10) edge gercekse biraz daha iyidir (+%1.88) ama edge
+#   sahteyse ucte bir kat daha kotudur (-%1.43). Edge'in standart
+#   hatasi beklentisi kadar buyuk oldugu icin (0.0535 vs 0.0550)
+#   secim tek senaryoda degil UCUNDE birden savunulabilir olmali.
+#
+#   HEDEF HAKKINDA DEGISMEYEN SEY:
+#       aylik 10x icin gereken Sharpe : 7.43
+#       aylik 15x icin gereken Sharpe : 8.06
+#       olculen en iyi tek sinyal     : 0.43
+#   Bu ucurum konfigurasyonla kapanmaz; kapatacak sey yeni EDGE'dir.
+#   %30'dan %6'ya inmek hedefi kucultmuyor — hedefe giden yolda para
+#   kaybetmeyi birakiyor.
+#
+#   BU AYAR ARTIK CANLIDA DA YUKLENEBILIR (%5 esiginin hemen ustunde,
+#   `_target_seeking_risk_is_demo_only` kapisi yalnizca demo'ya izin
+#   verir). Canliya gecmeden once yeniden olculmelidir.
+# ──────────────────────────────────────────────────────────────────────
+
+environment: demo
+
+capital:
+  broker: capital_com
+
+signals:
+  # ─── TEK STRATEJI MODU ────────────────────────────────────────────
+  #
+  # base.yaml'daki 0.65 esigi UZLASMA icin tasarlandi: skor =
+  # Σ(agirlik x guven) oldugundan iki bagimsiz strateji ayni yonu
+  # gosterdiginde esik dogal olarak asilir.
+  #
+  # Demo'da TEK strateji acik (digerleri olculen negatif beklenti
+  # yuzunden kapali). earnings_drift'in ulasabildigi maksimum guven
+  # 0.60'tir:
+  #     confidence = 0.45 + 0.05 x min(sue - 1.5, 3.0)  ->  tavan 0.60
+  #
+  # Yani 0.65 esigiyle strateji TEK BASINA ASLA gecemez. Olculdu:
+  # 128 uretilen sinyalin SIFIRI esigi geciyordu. Sistem "acik"
+  # gorunuyor, hicbir hata vermiyor ve hic islem actirmiyordu.
+  #
+  # ─── REJIM CARPANI DA HESABA KATILMALI ────────────────────────────
+  #
+  # 0.50 de YETMIYORDU ve sebebi bir katman daha derindeydi. Esikle
+  # kiyaslanan sey ham guven degil, aggregate() icinde kirpilmis skor:
+  #
+  #     skor = Σ(agirlik x guven) x rejim_carpani x likidite_carpani
+  #
+  # earnings_drift TANIMI GEREGI kazanc aciklamasi sonrasi hisselerde
+  # calisir; onlar da neredeyse her zaman high_vol rejimindedir ve
+  # orada rejim carpani 0.7'dir:
+  #
+  #     ulasilabilir tavan = 0.60 x 0.7 = 0.42  <  0.50
+  #
+  # Yani strateji kendi dogal rejiminde yine ASLA gecemiyordu. Canlida
+  # olculdu: 295 ham sinyal, hicbiri esigi gecmedi. Ornek — DELL,
+  # guven 0.485, rejim high_vol -> skor 0.339.
+  #
+  # ASIL DUZELTME KODDA YAPILDI, ESIKTE DEGIL: strateji high_vol'u
+  # `active_regimes()` icinde BEYAN ediyor, yani orada calismak uzere
+  # tasarlanmis. Beyan edilen rejimi kirpmak cifte cezalandirmaydi ve
+  # `regime_fit_multiplier` artik muafiyet uyguluyor.
+  #
+  # ─── ESIK NEDEN YINE DE 0.35 ──────────────────────────────────────
+  #
+  # Muafiyetle birlikte tek strateji modunda skor = ham guven olur ve
+  # guven araligi [0.45, 0.60]'tir (sue 1.5 -> 4.5+). Yani 0.45 ustu
+  # HERHANGI bir esik, uzlasma kapisini gizli bir SUE filtresine
+  # cevirir — olculmemis bir esikle olculmus bir esigin (min_sue)
+  # ustune ikinci bir filtre koymak olur.
+  #
+  # 0.35 bilincli olarak guven tabaninin ALTINDADIR: tek strateji
+  # modunda uzlasma kapisi bir sey yapmaz ve kaliteyi stratejinin
+  # KENDI olculmus esigi (min_sue = 1.5, ust iki onluk) belirler.
+  # Bu, gizli bir filtreden daha durusttur.
+  #
+  # BU AYAR OLCUM IDDIASI TASIMAZ: Faz 3b'nin amaci PnL degil
+  # TESISATI canli veriyle sinamaktir.
+  #
+  # (Onceki metin burada `max_days_since_filing: 14`'u ayni gerekceyle
+  # ornek gosteriyordu. O ayar 2026-09-15'te OLCULDU ve eksi ciktiği
+  # icin 10'a cekildi — artik "olcum iddiasi tasimayan" bir ayar degil,
+  # olculmus bir ayardir. Ornek geri cekildi.)
+  #
+  # ─── IKINCI STRATEJI ACILDI AMA ESIK 0.35'TE BIRAKILDI ────────────
+  #
+  # Yukaridaki not "ikinci strateji acilirsa 0.65'e dondurulmelidir"
+  # diyor ve o not DOGRU: uzlasma kapisi ancak birden fazla katilimci
+  # varken anlamlidir.
+  #
+  # BILEREK UYULMADI. Sebep, stratejileri acmanin sebebiyle ayni:
+  # amac islem defterini doldurmak. 0.65'e cikarmak uretilen sinyal
+  # sayisini dusururdu ve bu, acma kararini anlamsizlastirirdi —
+  # iki ayari ayni anda ters yone cevirmek olurdu.
+  #
+  # BUNUN BEDELI ACIKTIR: 0.35'te tek strateji de tek basina gecer,
+  # yani "uzlasma" fiilen yoktur ve kaliteyi yalnizca stratejilerin
+  # kendi esikleri belirler.
+  #
+  # Stratejiler tekrar kapatildiginda bu deger de 0.65'e
+  # DONDURULMELIDIR — ikisi ayni kararin parcasi.
+  confluence_threshold: 0.35
+
+  # ─── GUNLUK SINYAL SINIRI: DEVRE KESICI ───────────────────────────
+  #
+  # base.yaml 2 diyor ve o deger tek stratejili, 195 sembollu donemden
+  # kalma. Bugun (2026-09-14) 4 pozisyon acildi — 2'lik sinir bizi
+  # normal calisirken keserdi.
+  #
+  # BU BIR KISITLAMA DEGIL DEVRE KESICIDIR. Normal gun 0-4 sinyal
+  # uretiyor; 6'yi asmak "bir sey ters gidiyor" demektir: piyasa
+  # cokusu, veri hatasi, ya da bir stratejinin beklenmedik davranisi.
+  #
+  # NEDEN GEREKLI: risk motoru her sinyali AYRI degerlendirir ve
+  # hicbiri tek basina limiti asmaz — ama toplami asabilir. Bu sayac
+  # "her biri makul, toplami felaket" durumunu engeller.
+  #
+  # Ayar config'te VARDI ve kodda HIC OKUNMUYORDU (2026-09-14
+  # denetiminde bulundu, 83 ayarin 16'sindan biri).
+  max_signals_per_day: 6
+
+strategies:
+  # ─── ACIK: KULLANICI KARARI, OLCUME RAGMEN ────────────────────────
+  #
+  # BU IKISININ OLCULEN BEKLENTISI NEGATIF ve ikisi de PLASEBODAN
+  # (rastgele giristen) kotu:
+  #
+  #     strateji          beklenti      PF   kazanma   plaseboya karsi
+  #     trend_breakout     -0.3032    0.55     %27.5   t=-2.96
+  #     mean_reversion     -0.2848    0.70     %30.5   t=-0.83
+  #     (15dk mum, 197 sembol, n=2.395 ve 321 — 2026-09-11)
+  #
+  # KULLANICI TALEBI: "ac ogrensin problem degil." Gerekce islem
+  # defterini doldurmak: reflect'in parametre kapisi 30 kapanmis islem
+  # istiyor ve earnings_drift ayda 4-8 uretiyor, yani ilk ders 4-8 ay
+  # sonra cikardi.
+  #
+  # KARAR OLCUMLE BIRLIKTE VERILDI. Kullaniciya gosterilen tablo:
+  #      1 islem sonunda karda bitirme ihtimali %27.5
+  #      5 islem                                %13.1
+  #     20 islem                                 %7.1
+  #     50 islem                                 %0.9
+  #    200 islem                                 %0.0
+  # Yani kisa vadede kar gercek bir ihtimal, uzun vadede degil.
+  # "Beklenen kayip" ortalamadir, garanti degil — ve tersi de dogru:
+  # kar mumkundur ama kalici degildir.
+  #
+  # BURADAN CIKAN PnL BIR OLCUM DEGILDIR. Zaten biliyoruz ki negatif;
+  # bu ayardan ogrenilecek sey stratejinin degeri degil, TESISATIN
+  # (defter, taksonomi, atif, karsi-olgusal analiz) gercek islemle
+  # calisip calismadigidir.
+  #
+  # GERI ALMA SARTI: reflect ilk raporunu urettikten sonra — yani
+  # 30 kapanmis isleme ulasildiginda — bu ikisi TEKRAR KAPATILMALIDIR.
+  # Amac veri toplamakti, PnL degil.
+  #
+  # SADECE DEMO. `_aggressive_settings_are_demo_only` ve
+  # `_loss_making_cost_gate_is_demo_only` canli/paper'i korur.
+  # ─── IKISI DE ILK KEZ OLCULDU (2026-09-15) ────────────────────────
+  #
+  # Ikisi de "MEASURED_NEGATIVE" etiketiyle acikti ama bu oturuma
+  # kadar BU EVRENDE, BU MALIYETLE, GERCEK YOL simulasyonuyla hic
+  # olculmemislerdi. Olculdu: 2018-2026, islenebilir evren, giris
+  # ertesi seans, ATR stopu + takip stopu gun gun islenerek, maliyet
+  # (spread+slipaj %0.40 + gunluk finansman) dusulerek.
+  #
+  #   trend_breakout   14.640 islem   NET/islem %-0.241  t=-2.36
+  #                    isabet %34, ortalama 13.1 gun
+  #   mean_reversion    8.699 islem   NET/islem %+1.074  t=+6.22
+  #                    isabet %24, ortalama 23.5 gun
+  #
+  # TREND_BREAKOUT KAPATILDI. Budandikca DAHA KOTU oluyor
+  # (uc %2 atilinca -%0.751, uc %10 atilinca -%1.327) ve iki yarida
+  # da eksi (-%0.208 / -%0.274). Yani tek tuk buyuk kazanclar
+  # ortalamayi kurtariyor, altindaki dagilim sistematik olarak
+  # kaybettiriyor. Bu, "kuyruk stratejisi" degil, kaybeden bir kurgu.
+  #
+  # MEAN_REVERSION ACIK KALDI ama etiketi YANLISTI: olculen deger
+  # POZITIF. Yine de dikkatli okunmali — kazancin %91'i en iyi %1'den
+  # geliyor ve uc %10 atilinca eksiye donuyor (-%1.074). Gercek ama
+  # tamamen KUYRUKTA olan bir edge.
+  #
+  #   Bunun pratik sonucu olculdu (portfoy simulasyonu, dusus
+  #   merdiveni uygulanarak, 6.000 yil):
+  #       maruziyet   medyan aylik   kapali kalinan sure
+  #          1.0x        +%0.79            %0
+  #          2.0x        +%0.53            %8
+  #          3.0x        -%0.56           %34
+  #   Maruziyet arttikca merdiven sistemi KUYRUK GELMEDEN kapatiyor.
+  #   Bu, max_leverage'in 2.0'a cekilmesinin ikinci gerekcesidir.
+  trend_breakout:  { enabled: false }
+  mean_reversion:  { enabled: true }
+  momentum_rank:   { enabled: false }
+  news_reaction:   { enabled: false }
+  core_portfolio:  { enabled: false }
+  # ─── YENI: OLCULEN EN GUCLU SINYAL ────────────────────────────────
+  #
+  #   Yoneticinin kendi sirketini almasi. Tek alim kisisel olabilir
+  #   (miras, prim, inanc); IKI ayri kisinin ayni pencerede almasi
+  #   ortak bir bilgiye isaret eder.
+  #
+  #   OLCULDU (signal_lab.py, 1.119 sembol, 2021-01 -> 2026-06):
+  #       10 gunluk brut getiri +%0.526, t(plasebo)=2.06, Sharpe 1.20
+  #       maliyet sonrasi yillik net +%8.21 (CFD), +%10.73 (gercek hisse)
+  #       earnings_drift'in (Sharpe 0.43) neredeyse UC KATI
+  #       korelasyon 0.115 -> bagimsiz, portfoye gercek katki
+  #
+  #   AYNI IKI CEKINCE `earnings_drift`teki gibi gecerli:
+  #     - Bonferroni'yi GECMIYOR (8 sinyal denendi, gereken t>3.50)
+  #     - orneklem disinda zayif (ilk yarida t=0.16)
+  #   Yani "kanitlanmis" degil "en iyi aday". Ayrinti stratejinin
+  #   kendi dosyasinda.
+  #
+  #   EVREN GENISLETILMEDEN CALISMAZ: olculdu, 195 sembollu evrende
+  #   ayda 0.3 aday cikiyor (uc ayda bir), 740 sembolde ~4-5.
+  #   Yonetici alimi NADIR bir olaydir — 12 gunde 280 Form 4
+  #   dosyalamasinin yalnizca 1'i acik piyasa alimiydi.
+  earnings_miss:
+    # ─── KAPATILDI — OLCUM HATALIYDI (2026-09-15, ayni gun) ────────
+    #
+    # Bu strateji birkac saat once "olculen tek pozitif yol" diye
+    # acildi. YANLISTI ve sebebi tek bir satirdi: getiriden KESITSEL
+    # ORTALAMA cikariliyordu.
+    #
+    # Kesitsel ortalamayi cikarmak, pozisyonun piyasaya karsi
+    # KORUNMUS oldugunu varsaymaktir. Uzun/kisa bir portfoyde bu
+    # dogrudur. Ama bizim aciga satisimiz CIPLAKTIR: piyasa yukselirse
+    # kaybederiz, hisse piyasadan az yukselse bile.
+    #
+    # Ayni olaylar, ayni ufuk, TEK FARK piyasa duzeltmesi:
+    #     piyasaya gore  : +%1.234  (t=+2.62)   <- stratejiyi kurdugum sayi
+    #     HAM (gercek)   : -%3.157  (t=-6.94)   <- gercekten olan sey
+    #                       isabet %38, piyasa ayni donemde +%2.47
+    #
+    # Yani kotu kazanc aciklayan hisseler piyasadan AZ yukseldi ama
+    # YINE DE YUKSELDI. Onlari aciga satmak her ufukta para kaybediyor
+    # (10g -%2.04, 21g -%3.16, 42g -%3.59, 63g -%6.15).
+    #
+    # DERS: "fazla getiri" (excess return) ile "kar" ayni sey degildir.
+    # Bir sinyalin siralama gucu olmasi, ondan para kazanilacagi
+    # anlamina gelmez. Ciplak pozisyonun olcusu HAM getiridir.
+    #
+    # GERI ACMA SARTI: yalnizca piyasa notr kurulursa (her aciga satis
+    # karsiliginda endeks alimi). O zaman kesitsel olcum gecerli olur
+    # — ama o baska bir sistemdir ve ayrica olculmelidir.
+    enabled: false
+    weight: 1.0
+
+  insider_cluster:
+    enabled: true
+    weight: 1.0
+    params:
+      # ─── OLCULEN KURGU ILE ISLEM YAPILAN KURGU AYNI DEGILDI ─────
+      #
+      # YAKALANAN KUSUR (2026-09-15): kod varsayilani 5 GUN. Yani
+      # yalnizca son 5 gunde dosyalanmis CEO alimlarina giriliyordu.
+      # Ama Sharpe 1.75 iddiasini ureten olcum 90 GUNLUK pencereyle
+      # yapilmisti (scripts/measure_signals.py, INSIDER_WINDOW_DAYS).
+      #
+      # Iki bagimsiz uygulamayla (panel matrisi + orijinal motor),
+      # iki ayri tarih izgarasiyla olculdu — 2018-01 -> 2026-09,
+      # 105 ay, ufuk 10 gun, kesitsel uzun/kisa:
+      #
+      #     pencere  ort aday   getiri   Sharpe   ilk yari  son yari
+      #        2 gun      3    -%0.461   -0.27      1.54     -1.14
+      #        5 gun      4    -%0.182   -0.18      0.70     -1.13  <- ESKI
+      #       10 gun      5    -%0.306   -0.32      0.33     -0.88
+      #       21 gun     10    +%0.126   +0.18      0.04     +0.31
+      #       45 gun     18    +%0.411   +0.55      0.09     +1.05  <- YENI
+      #       90 gun     36    +%0.142   +0.24     -0.68     +1.41
+      #      180 gun     64    +%0.038   +0.08     -0.84     +1.44
+      #
+      # Yani sistem, olculmus bir edge'i degil, olcumde EKSI cikan bir
+      # kurgu ile islem yapiyordu. Dar pencere "haber tazeyken gir"
+      # sezgisine uyuyor ama veri bunu desteklemiyor: CEO alimi bir
+      # duyuru tepkisi degil, YAVAS bir birikim sinyali gibi davraniyor.
+      #
+      # 45 SECILDI, 90 DEGIL: 90 daha cok aday veriyor ama gucunun
+      # TAMAMI son yarida. 45, iki yarida da eksi degil.
+      #
+      # DURUSTCE: 0.55 guclu bir sayi degildir ve ilk yarisi 0.09,
+      # yani neredeyse sifir. Bu strateji KANITLANMIS degildir; ayari
+      # duzeltilmis, gozetim altinda bir adaydir. Tek savunulabilir
+      # iddia sudur: eskisi olculebilir sekilde daha kotuydu.
+      max_days_since_filing: 45
+
+  earnings_drift:
+    enabled: true
+    weight: 1.0
+    # ─── GIRIS PENCERESI ARTIK BURADA GECERSIZ KILINMIYOR ──────────
+    #
+    # Burada uzun bir gerekceyle `max_days_since_filing: 14` duruyordu
+    # ("demo'da tesisati sinamak icin pencereyi genislet"). O gerekce
+    # gecerliydi ve isini gordu, ama bedeli hic olculmemisti.
+    #
+    # Olculdugunde 14 gun EKSI cikti (Sharpe -0.31, isabet %52) —
+    # yani pencere genisletmesi yalnizca daha cok sinyal degil, daha
+    # KOTU sinyal uretiyordu. Olculen tepe 10 gundur (+1.18, %64) ve
+    # artik kod varsayilanidir; tablo earnings_drift.py'de.
+    #
+    # Ayni sayiyi iki yerde tutmak, birinin degisip digerinin kalmasi
+    # demektir — bu dosya tam olarak oyle bir uyusmazlikla aylarca
+    # 14'te takili kaldi. Bu yuzden gecersiz kilma KALDIRILDI.
+  #
+  # NOT: 10x hedefi 34 islem/ay varsayar; earnings_drift tek basina
+  # ayda ~4-8 sinyal uretir (kazanc takvimine bagli). Yani hedefe
+  # ulasmak icin gereken islem sayisi bile mevcut degil. Bu, ayarla
+  # cozulebilecek bir sey degil — sinyal sayisiyla ilgili.
+
+cost:
+  # ─── DEMO ICIN GEVSETILMIS MALIYET KAPISI ─────────────────────────
+  #
+  # BU BIR OLCUM IDDIASI DEGIL, KASITLI BIR TESISAT KARARIDIR.
+  # Kullanici acik olarak istedi: "en hizli alim satima basliyacagi
+  # hangisiyse onu yap, demo icin farketmez."
+  #
+  # Bolum 13.2 kapisi (edge >= 3x maliyet) YERINDE DURUYOR ve
+  # paper/live 3.0'da KALIYOR — tests/test_cost_gate.py bunu kilitler.
+  # Buradaki deger yalnizca demo hesabinda gecerlidir.
+  #
+  # NEDEN GEREKLI: earnings_drift olculen haliyle kapiyi gecmiyor.
+  #     olculen CAR5 +%0.575 -> 11.79 $ edge
+  #     maliyet 18.55 $ (spread 4.10 + slipaj 12.32 + finansman ~2.1)
+  #     oran 0.64x  <  3.0x
+  # Belirleyici kalem SLIPAJ ve maliyetin ~%70'i o; dahasi bir OLCUM
+  # DEGIL, varsayim (ATR'nin %5'i). Gercek slipajin ne oldugunu
+  # ogrenmenin tek yolu emir gondermektir — kapi 3.0'da kalirsa
+  # gonderilecek emir hic olmaz ve slipaj SONSUZA KADAR olculmez.
+  #
+  # Yani bu gevsetme, kapiyi kaldirmak degil, kapinin girdisini
+  # olculebilir kilmaktir. Faz 3b'nin amaci PnL degil TESISATTIR:
+  # takip stopu, bracket ve mutabakat canli veriyle hic calismadi.
+  #
+  # 0.5: mevcut 0.64x'in altinda, gercek bir marj birakir ama
+  # NEGATIF beklenen degerli sinyalleri hala eler (filtre BD <= 0
+  # durumunda orani hic hesaplamaz — o koruma DURUYOR).
+  #
+  # GERI ALMA SARTI: track_realized_slippage acik; gercek slipaj
+  # olculdukten sonra bu deger 3.0'a DONDURULUR ve strateji kapiyi
+  # kendi olcumuyle gecer ya da gecemez.
+  min_edge_to_cost_ratio: 0.5
+
+universe:
+  # ─── FIYAT TAVANI: 300 -> 2000 ────────────────────────────────────
+  #
+  # 300 $ tavani 195 sembollu ESKI evren icin secilmisti ve orada
+  # anlamliydi: liste zaten elle secilmis buyuk kapitalizasyonlardan
+  # olusuyordu, tavan yalnizca ek bir emniyetti.
+  #
+  # Evren 740'a cikinca tavan ZARAR VERIR HALE GELDI: LLY, ASML, AZO,
+  # BLK, EQIX gibi 84 buyuk kapitalizasyonu eliyor — tam da en likit,
+  # en dar spread'li isimleri.
+  #
+  # TAVANIN ASIL SEBEBI GRANULALIKTI ve o sorun yok: broker min lot
+  # 0.1 adet, pozisyon basina tavan 2.500 CHF. Olculdu — 5.000 $'lik
+  # bir hissede bile en kucuk pozisyon 500 $ ve rahat sigiyor.
+  #
+  # 2000 $ tutuluyor cunku otesi (BRK-A gibi) granulalikta gercekten
+  # sikinti cikarir ve o isimler zaten CFD olarak nadiren sunulur.
+  price_max_usd: 2000
+
+  # ─── LIKIDITE ESIGI 20 M$ -> 250 M$ (2026-09-15) ─────────────────
+  #
+  # base.yaml 20 M$ diyor. Olculdu: edge LIKIDITEYLE ARTIYOR — ve bu,
+  # beklenenin TERSI. Genel kani, edge'in likit olmayan kosede
+  # bulundugudur; bizim verimizde tam tersi cikti.
+  #
+  # earnings_drift, ciplak alis, 21 seans, maliyet dusulmus:
+  #     evren                olay    NET/islem    ilk yari  son yari
+  #     tumu (20 M$ ustu)     965      +%0.15      +%0.71    +%0.12
+  #     >= 143 M$ (ust %30)   ~400     +%0.86        —         —
+  #     >= 250 M$ (ust %20)   526      +%1.33      +%2.14    +%2.42
+  #
+  # mean_reversion'da da ayni yon (21 seans, net):
+  #     tumu           %+0.351  (t=10.6)
+  #     en likit %50   %+0.538  (t=13.3)
+  #     en likit %20   %+0.636  (t=11.4)
+  #     alt %50        %+0.164  (t= 3.1)   <- elenen kisim en zayifi
+  #
+  # IKI SEBEP AYNI ANDA CALISIYOR:
+  #   1. Spread orada en dar (olculdu: AAPL %0.069, medyan %0.096,
+  #      CMCSA %1.48). Maliyet kucuk oldugu icin brut edge'in daha
+  #      buyuk kismi cebe kaliyor.
+  #   2. Brut edge'in KENDISI de orada daha yuksek. Bunun sebebi
+  #      olculmedi; kurumsal ilginin ve haber akisinin buyuk
+  #      isimlerde yogunlasmasi olabilir. OLCULMEMIS BIR TAHMINDIR.
+  #
+  # BEDELI: 1.278 sembolluk panelde 256 sembol geciyor, ayda ~5 kazanc
+  # olayi kaliyor.
+  #
+  # ─── DUZELTME: ILK YAZDIGIM RAKAM YANLISTI ──────────────────────
+  #
+  # Buraya once "aylik %1.32" yazmistim. O sayi, olaylarin dolar-hacim
+  # dagiliminin %80. yuzdeligiyle (~747 M$) yapilan bir kesimden
+  # geliyordu — yani BU config'teki 250 M$ esiginden farkli bir
+  # kurgudan. Ayni sayiyi iki farkli esige atfetmek, tam olarak bu
+  # projede tekrar tekrar yasanan "olculen kurgu ile calisan kurgu
+  # ayni degil" hatasidir.
+  #
+  # Bu esigin GERCEK olculen degeri (olay-tabanli simulasyon, gercek
+  # takvim, 4 slot, 2.0x, slot kisiti ve dusus merdiveni dahil):
+  #
+  #     esik     aylik   dusus   ilk yari  son yari  ayda olay
+  #     100 M$  -%0.19    %27     -%0.54    +%0.47      8.0
+  #     250 M$  +%0.64    %26     +%0.65    +%0.76      5.1   <- SECILEN
+  #     500 M$  +%0.71    %22     +%0.31    +%1.17      2.8
+  #     750 M$  +%0.80    %22     +%0.15    +%1.93      1.9
+  #    1000 M$  +%1.36    %13     +%0.45    +%3.00      1.3
+  #    1500 M$  +%1.01    %21     +%0.74    +%2.01      0.9
+  #
+  # 250 M$ SECILDI, 1000 M$ DEGIL — ve secim TEPEYE gore degil IKI
+  # YARININ KOTUSUNE gore yapildi:
+  #   - 250 M$'in iki yarisi neredeyse esit (%0.65 / %0.76). Bu,
+  #     iliskinin gercek oldugunun isaretidir.
+  #   - 1000 M$ toplamda daha yuksek (%1.36) ama kotu yarisi %0.45 ve
+  #     yalnizca 130 olaya dayaniyor (ayda 1.3 — slotlar cogu zaman
+  #     bos kalir). Tepeyi secmek, bu oturumda bir milyar taramayla
+  #     olctugum asiri-uydurma tuzagidir.
+  #
+  # ISLEM BASINA getiri esikle DUZGUN artiyor ve her seviyede iki
+  # yarida da tutarli — YON gercek, tepe noktasi gurultu:
+  #     100 M$ +%1.264 (t=4.56) | 500 M$ +%1.755 (t=3.24)
+  #     250 M$ +%1.332 (t=3.76) | 1000 M$ +%3.239 (t=3.53)
+  min_daily_volume_usd: 250000000
+
+  # TABAN VE HACIM DEGISMEDI — onlar gercek korumalar:
+  #   fiyat < 10 $  : kurus hisselerinde spread edge'i yer
+  #   hacim < 20 M$ : likidite yoksa cikis pahaliya mal olur
+  # Olculdu (2026-09-14): filtreler HIC UYGULANMIYORDU ve 740
+  # sembolun 272'si bu esikleri ihlal ediyordu (LESL 0.51 $,
+  # BARK gunluk 384 bin $). Artik `Scanner._passes_liquidity`
+  # uyguluyor.
+
+risk:
+  # ─── %30'DAN %6'YA: OLCUM SONUCU, TERCIH DEGIL ────────────────────
+  #
+  # KULLANICI TALEBI: "max kar i nasil yapicaksan oyle calis, hesapla."
+  # Bu bir hesaptir; asagidaki her sayi yeniden uretilebilir.
+  #
+  # ADIM 1 — STRATEJININ GERCEK SAYILARI (2026-09-10, bugunun verisi):
+  #     scripts/measure_edge.py --strategies earnings_drift --max-bars 5
+  #
+  #     beklenti +0.0550R/islem   (MALIYET DAHIL, net_r)
+  #     kazanma %51.2   R=1.16   PF 1.22   n=170
+  #     plaseboya karsi +0.1094R, t=+2.02  -> GERCEK EDGE
+  #
+  #   AMA: standart hata 0.0535. Yani beklentinin kendisi sifirdan
+  #   ayirt edilemiyor (t~1.03). Edge PLASEBOYA karsi anlamli, ama
+  #   MUTLAK buyuklugu cok belirsiz. Bu, oran secimini belirleyen sey.
+  #
+  # ADIM 2 — BUYUME EGRISI (170 islemin AMPIRIK dagilimi uzerinde
+  #   E[ln(1 + f*R)], iki nokta yaklasimi degil):
+  #
+  #     risk    edge olculdugu gibi   edge yarisi   edge YOK
+  #      %2           +%0.60             +%0.27      -%0.06
+  #      %5           +%1.30             +%0.46      -%0.36
+  #      %6           +%1.47             +%0.47      -%0.52
+  #      %10          +%1.88             +%0.21      -%1.43   <- tam Kelly
+  #      %15          +%1.75             -%0.75      -%3.20
+  #      %30          -%2.97             -%7.80     -%12.43   <- ESKI AYAR
+  #                   (aylik, ~6 islem)
+  #
+  #   BELIRLEYICI SATIR EN ALTTAKI: %30, edge OLCULDUGU GIBI GERCEK
+  #   OLSA BILE aylik -%2.97 uretiyor. Yani eski ayar hedefe
+  #   ulasamamakla kalmiyor, POZITIF BIR EDGE'I NEGATIF BUYUMEYE
+  #   ceviriyor. Kelly'yi asmanin bedeli budur ve bu bir gorus degil,
+  #   yukaridaki tablonun okunmasidir.
+  #
+  # ADIM 3 — NEDEN %10 (tam Kelly) DEGIL DE %6:
+  #   Asimetri. Az bahis buyumeyi YAVASLATIR, cok bahis NEGATIFE
+  #   cevirir. Edge belirsiz oldugu icin (adim 1) secim tek bir
+  #   senaryoda degil UCUNDE birden makul olmali. Uc senaryonun
+  #   ortalamasi:
+  #       %5 -> +%0.47   %6 -> +%0.47   %8 -> +%0.40   %10 -> +%0.22
+  #   %6, edge gercekse %10'un getirisinin dortte ucunu (+%1.47 vs
+  #   +%1.88) alirken, edge sahteyse kaybi ucte bire indiriyor
+  #   (-%0.52 vs -%1.43).
+  #
+  #   Bu deger ayrica scripts/decide.py'nin yarim Kelly onerisiyle
+  #   (%4.3) ayni bolgededir — iki bagimsiz hesap ayni yere cikiyor.
+  #
+  # ADIM 4 — DENENIP REDDEDILEN: REJIM FILTRESI.
+  #   Rejim kirilimi cazip gorunuyordu:
+  #       range +0.0945R (n=74) | trend +0.0721R (n=35) | high_vol -0.0027R (n=61)
+  #   high_vol'u kapatmak aylik +%4.21 vaat ediyordu. ORNEKLEM DISINDA
+  #   SINANDI ve DUSTU: semboller ikiye bolununce
+  #       A yarisi: high_vol EN KOTU (-0.0494R), range EN IYI (+0.2363R)
+  #       B yarisi: high_vol EN IYI (+0.0425R), range EN KOTU (-0.0473R)
+  #   Standart hatalar (~0.11) farklardan buyuk. Bulgu gurultudur;
+  #   n=170 hicbir alt dilimlemeyi tasimaz (Bolum 15.2). Uygulanmadi.
+  #
+  # YAN FAYDA — EŞZAMANLI POZISYON:
+  #   kaldirac = risk_pct / stop_pct. %30 riskle tipik %5-8 stopta
+  #   pozisyon basina 3.8x-6x gerekiyordu; 3.0x tavanina BIR TANE bile
+  #   sigmiyordu (ilk sinyal tum butceyi yiyordu — 10 Eylul'de TJX tek
+  #   basina 2.09x aldi). %6 riskle pozisyon basina 0.75x-1.2x, yani
+  #   3-4 pozisyon ayni anda sigar. "Surekli al sat" da bunu gerektirir.
+  #
+  # GERI ALMA: yukaridaki tabloyu yeniden uretmeden bu deger
+  # yukseltilmemeli. %30'a donmek, olculen edge'i negatif buyumeye
+  # cevirmeye geri donmektir.
+  # KULLANICI KARARI (2026-09-11): olculen egrinin TEPESI secildi.
+  #
+  # Ben %6 onermistim ve gerekcem duruyor: edge'in standart hatasi
+  # (0.0535) beklentisi (0.0550) kadar buyuk, yani buyuklugu belirsiz.
+  # Belirsizlik altinda tam Kelly'nin ALTINDA kalmak daha dayaniklidir.
+  #
+  # Kullanici tepeyi istedi ve bu savunulabilir bir tercihtir — tam
+  # Kelly, edge tahmini DOGRUYSA buyumeyi maksimize eden noktadir.
+  # Olculen egri (170 islemin ampirik dagilimi, aylik ~6 islem):
+  #
+  #     risk   edge olculdugu gibi   edge yarisi   edge YOK
+  #      %6           +%1.47            +%0.47      -%0.52
+  #      %10          +%1.88            +%0.21      -%1.43   <- SECILEN
+  #      %15          +%1.75            -%0.75      -%3.20
+  #      %30          -%2.97            -%7.80     -%12.43
+  #
+  # TAKAS ACIKCA: edge gercekse +%1.88 (en iyi). Edge yarisi kadarsa
+  # %6'nin ALTINA duser (+%0.21 vs +%0.47). Yani bu ayar edge tahminine
+  # %6'dan daha COK guveniyor.
+  #
+  # %15 ve uzeri KAPALI KALMALI: orada edge yari kadar oldugunda bile
+  # buyume negatif. Tepe %10'dur, otesi degil.
+  # %10 -> %5: DAHA IYI SINYAL, DAHA AZ BAHIS.
+  #
+  # KULLANICI TALEBI: "zarar yasamayalim, sistem zarari onceden
+  # ongorup tedbir alsin."
+  #
+  # Olculdu: %10 riskte NORMAL dusus (100 islem boyunca gorulen en
+  # buyuk gerileme) medyan %37, on denemeden birinde %56 — ve bu,
+  # edge CALISIRKEN. Yani bugunku ayar duzenli olarak hesabin ucte
+  # birini eritiyor.
+  #
+  # ASIL COZUM LIMIT DEGIL SINYAL KALITESI:
+  #     sinyal            risk   aylik   normal dusus
+  #     earnings_drift     %10   +%3.2      %37
+  #     CEO alimi (YENI)   %5    +%3.9      %14.5
+  #
+  # Daha iyi sinyal, riski YARIYA indirip hem daha cok kazandiriyor
+  # hem dususu yariya dusuruyor. "Az kaybetmek" limitten degil
+  # EDGE'den gelir; limit yalnizca felaketi durdurur.
+  risk_per_trade_pct: 0.05
+  # ─── KAYIP LIMITLERI: %30 RISK DONEMINDEN KALMAYDI ────────────────
+  #
+  # Eski degerler (%50 gunluk, %65 haftalik, %70 toplam) 10x hedefi
+  # doneminde konmustu ve riski %5'e indirdikten sonra anlamsiz
+  # kaliyordu: 4 pozisyon x %5 = en fazla %20 gunluk kayip mumkun,
+  # yani %50'lik limit ASLA tetiklenmezdi. Tetiklenmeyen limit koruma
+  # degil sustur.
+  #
+  # Yeni degerler OLCULEN dususe gore:
+  #     %5 riskte normal dusus medyan %14.5, %90 dilimi %22.7
+  #
+  # Limitler normal dalgalanmanin USTUNDE ama felaketin ALTINDA
+  # olmali. Cok sikisi sistemi normal calisirken durdurur, cok
+  # genisi hic durdurmaz.
+  max_daily_loss_pct: 0.12       # 2 pozisyon ayni gun stop + tampon
+  max_weekly_loss_pct: 0.20      # gunlugun ~1.7 kati
+  max_drawdown_pct: 0.30         # normal %90 dilimi %22.7 -> %30 gercek alarm
+  # ─── 8 DEGIL 4: OLCULEN GERCEK ────────────────────────────────────
+  #
+  # 8 bir KURGUYDU. Kaldirac tavani ondan cok once bagliyordu, yani
+  # ayar fiilen oluydu: config 8 diyor, sistem 1 calistiriyordu.
+  #
+  #     kaldirac = risk_pct / stop_pct
+  #
+  # earnings_drift'in OLCULEN stop dagilimi (n=311, 2026-09-11):
+  #     p10 %4.81 | medyan %7.35 | p90 %14.26
+  #
+  # %6 riskle medyan sinyal 0.82x aliyor -> 3.0x tavanina 3.7 pozisyon
+  # sigiyor. 4, bu sayinin yukari yuvarlanmisidir.
+  #
+  # BU SAYI ARTIK BIR SEY YAPIYOR: tek pozisyon tavani ondan TURETILIR
+  # (sizing.py -> max_position_leverage = max_leverage / bu sayi), yani
+  # 3.0/4 = 0.75x. Etkisi:
+  #     genis stoplu sinyal (0.42x) -> hic etkilenmez
+  #     medyan sinyal      (0.82x) -> 0.75x'e hafif kirpilir
+  #     dar stoplu sinyal  (1.25x) -> 0.75x'e kirpilir, ASIL KORUMA BU
+  #
+  # NEDEN GEREKLI: 10 Eylul'de gunun ILK uygun sinyali kalan TUM
+  # butceyi aldi (TJX tek basina 2.09x) ve geriye 17 CHF kaldi. Sistem
+  # "8 eszamanli" ayariyla calisirken tek pozisyona bagli kaldi.
+  #
+  # YUKSELTME SARTI: bu sayiyi buyutmek pozisyon basina tavani
+  # kucultur. 8'e cikarmak tavani 0.375x yapar ve MEDYAN sinyali bile
+  # yarilar — yani risk_per_trade_pct sessizce anlamsizlasir. Once
+  # stop dagilimi yeniden olculmeli.
+  max_concurrent_positions: 4
+  # Marj tavani da ayni sinira cekildi. %20 marj (5:1) ile %70 marj
+  # kullanimi 3.5x nominal demekti; iki kapidan GEVSEK olani baglar,
+  # o yuzden marj tavani da maruziyet tavanina esitlenir.
+  # %20 marj (5:1) ile: %60 -> tam olarak 3.0x.
+  max_margin_used_pct: 0.60
+  max_positions_per_sector: 3
+  max_trades_per_week: 40
+  # 0.95 -> 0.70: KRIZDE KORELASYON 1'E GIDER.
+  #
+  # Cesitlendirme tam ihtiyac duyuldugu anda kaybolur: piyasa
+  # dusarken her sey birlikte duser. 0.95 esigi pratikte hicbir seyi
+  # engellemez — iki hisse 0.94 korele olsa bile "farkli" sayilir.
+  max_correlation_for_new: 0.70
+
+leverage:
+  # Bolum 12.5 MUTLAK tavani. Bu asilmaz — kaldirac Sharpe'i
+  # degistirmez, yalnizca hem kazanci hem kaybi olcekler.
+  # 3.0 -> 5.0: BROKERIN IZIN VERDIGI TAVAN.
+  #
+  # Olculdu (2026-09-11): Capital.com bu hisse CFD'lerinde
+  # `marginFactor: 20 PERCENTAGE` diyor -> %20 marj = en fazla 5:1.
+  # Yani 5.0 bir tercih degil, DIS SINIRIN kendisidir; ustu emir
+  # reddiyle sonuclanir, config'e yazilmasi bir sey degistirmez.
+  #
+  # NEDEN 100x DEGIL (kullanici sordu): broker vermemesi bir yana,
+  # 100x'te hesabi silen hareket %1.00'dir ve earnings_drift'in
+  # OLCULEN medyan stop mesafesi %7.35 — yani 7.3 kat uzakta. Stop
+  # hicbir zaman calismaz; her islem, kazanabilecekler dahil, zorunlu
+  # tasfiyeyle biter. Stopun ulasilabilir oldugu azami kaldirac
+  # medyan sinyalde 13.6x'tir (tamponsuz).
+  # ─── TOPLAM MARUZIYET OLCULEN TEPEYE CEKILDI (2026-09-15) ───────
+  #
+  # `max_leverage` yalnizca tek pozisyonun tavani degildir; sizing.py
+  # icinde HESAP SEVIYESINDE de kullanilir:
+  #     headroom_account = max_leverage * equity - acik_nominal
+  # Yani bu sayi, portfoyun TOPLAM nominal tavanidir.
+  #
+  # 5.0 idi. Olculdu — 2018-2026 arasinin GERCEK gunleriyle, islem
+  # yapilabilir evrenin esit agirlikli getirisi uzerinde, gunluk
+  # yeniden dengelenen kaldiracli portfoy olarak:
+  #
+  #     kaldirac   aylik    8.5 yil sonu   en kotu dusus   iflas
+  #        1x     +%0.72        2.09x          %41         hayir
+  #        2x     +%1.04        2.91x          %68         hayir   <- TEPE
+  #        3x     +%0.94        2.62x          %84         hayir
+  #        5x     -%0.67        0.50x          %98         hayir   <- ESKI
+  #        8x     -%100         SIFIR         %100         EVET
+  #
+  # Kaldirac 2x'te TEPE YAPIYOR ve 3x'ten sonra getiriyi ARTIRMIYOR,
+  # AZALTIYOR. Bu oynaklik suruklemesidir (volatility drag): kaldirac
+  # ortalamayi carpar ama varyansi KARESIYLE carpar.
+  #
+  # 5x, edge olculdugu gibi gercek olsa bile NEGATIF buyume uretiyordu
+  # — tam olarak risk_per_trade_pct'in %30'dan indirilme sebebiyle
+  # ayni hata, bir kat yukarida tekrarlanmis haliyle.
+  #
+  # NEDEN SIMDIYE KADAR PATLAMADI: gercek maruziyet olculdu, 1.92x
+  # cikti (4 pozisyon, 3.862 CHF nominal / 2.011 CHF ozkaynak). Cunku
+  # stoplar genisti (ortalama ~%10). Bu bir TESADUFTU: stoplar %3'e
+  # inseydi ayni ayarlar 6.67x uretirdi ve marj tavani (3.5x) devreye
+  # girene kadar kimse fark etmezdi.
+  #
+  # Yani bu degisiklik bugunku davranisi degistirmiyor; YARINKI
+  # patlamayi engelliyor.
+  #
+  # TEK BIR KOTU GUN (olculen en kotu gun %-13.1, Mart 2020):
+  #     2x -> %-26  |  3x -> %-39  |  5x -> %-66  |  8x -> SIFIR
+  max_leverage: 3.0
+  base_leverage: 3.0
+  vol_target_annual: 0.35
+  calibration_min_trades: 200    # DEGISMEZ (Bolum 12.3a)
+  # ─── DUSUS MERDIVENI: KADEMELI GERI CEKILME ───────────────────────
+  #
+  # Eski basamaklar (%10/%25/%45/%70) normal dalgalanmanin ICINDEYDI:
+  # %10 riskte medyan dusus %37 oldugundan sistem her normal donemde
+  # 2. basamaga iniyor, %70'lik son basamak ise hic gorulmuyordu.
+  #
+  # Yeni basamaklar %5 riskin olculen dagilimina gore — normal
+  # bolgede (medyan %14.5) dokunmaz, otesinde KADEMELI kuculur:
+  #   %8  : henuz normal, tam boy
+  #   %15 : medyanin ustu, boyut dortte bir azalir
+  #   %22 : %90 diliminde, boyut yariya iner
+  #   %30 : tam durus (max_drawdown_pct ile ayni)
+  # ─── MERDIVEN KALDIRACLA BIRLIKTE 1.5 KAT GENISLETILDI ──────────
+  #
+  # Esikler 8/15/22/30 idi ve 2.0x maruziyet icin ayarlanmisti.
+  # Maruziyet 3.0x'e cikarilinca ayni esikler SISTEMI BOGUYOR:
+  # olculdu, 3.0x + eski merdiven ile sistem zamanin %50'sinde KAPALI
+  # kaliyor ve aylik getiri %0.64'ten %0.34'e DUSUYOR.
+  #
+  # Bu, merdivenin yanlis olmasi degil, BASKA BIR KALDIRAC ICIN
+  # ayarlanmis olmasidir. Ayni oynaklik, 1.5 kat kaldiracla 1.5 kat
+  # buyuk dususler uretir; esikler olceklenmezse koruma "riski
+  # yonetmek" degil "kapatmak" olur.
+  #
+  # OLCULDU (olay-tabanli simulasyon, gercek takvim, 2018-2026):
+  #     maruziyet  merdiven      aylik   dusus  kapali sure
+  #        2.0x     8/15/22/30   +%0.64   %26      %0
+  #        3.0x     8/15/22/30   +%0.34   %30     %50   <- bogulma
+  #        3.0x    12/22/33/45   +%0.88   %37      %0   <- SECILEN
+  #        4.0x    20/37/55/75   +%1.37   %52      %0
+  #        5.0x    24/45/66/90   +%1.50   %62      %0
+  #
+  # 3.0x SECILDI, 5.0x DEGIL — ve secim kullanicinin kendisine
+  # sorularak yapildi. Gerekce: 24/90 esiklerinde merdiven hic
+  # tetiklenmiyor, yani koruma fiilen dekoratif olur. 12/45'te
+  # merdiven GERCEKTEN calisir: tetiklenir ama sistemi bogmaz.
+  #
+  # BEDELI ACIKCA: en kotu dusus %26 -> %37. 2.000 CHF, en kotu
+  # anda ~1.260 CHF olur. Bu, secimin bilinen ve kabul edilen bedeli.
+  #
+  # ─── TUZAK DURUMU DUZELTILDI (2026-09-15) ───────────────────────
+  #
+  # YAKALANAN KUSUR: merdivenin son basamagi carpani 0 yapiyordu ve
+  # bundan CIKIS YOLU YOKTU:
+  #     carpan 0  ->  yeni pozisyon acilmaz
+  #                ->  ozkaynak sabit kalir
+  #                ->  tepe sabit kalir  (peak_equity yalnizca artar)
+  #                ->  DUSUS SABIT KALIR
+  #                ->  carpan 0 kalir ... sonsuza kadar
+  #
+  # Yani sistem son basamaga bir kez inerse BIR DAHA HIC ISLEM
+  # ACMIYORDU. Bu bir koruma degil, kalici olumdur — ve dususun
+  # kendisinden daha pahalidir.
+  #
+  # OLCULDU (tarihsel yol, 3.0x, 2018-2026):
+  #     merdiven                     8.5 yil   aylik  dusus  olu sure
+  #     12/22/33/45 -> 0 (tuzak)      3.071    %0.42   %34     %40
+  #     ...45 -> 0.25, 60'ta DURUR    4.959    %0.88   %37      %0
+  #
+  # Sistem 2023'te %34 dususe inip DURDU ve 2024-2026 boyunca sifir
+  # islem yapti — tam da olculen edge'in en guclu oldugu donemde
+  # (her olcumde ikinci yari daha iyiydi).
+  #
+  # ESKI MERDIVENDE DE VARDI: 8/15/22/30 kurulumu zamanin %58'inde
+  # olu kaliyordu. Yani bu kusur, kaldirac degisikliginden once de
+  # sistemin icindeydi ve fark edilmemisti.
+  #
+  # DUZELTME: 45'te carpan 0 yerine 0.25 — sistem CEYREK BOYUTLA
+  # devam eder ve toparlanabilir. SERT DURDURMA 60'ta korunur: orada
+  # gercekten durur ve insan mudahalesi gerekir.
+  #
+  # NEDEN SERT DURDURMA HALA GEREKLI: 0.25 bile olsa sinirsiz bir
+  # dususte islem yapmaya devam etmek, hatanin sistemde degil
+  # varsayimda oldugu ihtimalini yok sayar. %60 dusus, "olctugumuz
+  # sey artik gecerli degil" demenin sayisal karsiligidir.
+  drawdown_ladder:
+    - {dd: 0.12, mult: 1.00}
+    - {dd: 0.22, mult: 0.75}
+    - {dd: 0.33, mult: 0.50}
+    - {dd: 0.45, mult: 0.25}
+    - {dd: 0.60, mult: 0.00}
+  increase_requires_manual_approval: true
+  decrease_immediate: true       # DEGISMEZ (Bolum 12.4)
+
+validation:
+  # DEGISMEZ. Capital.com demo dolumları deterministik ve slipajsizdir;
+  # oradan cikan PnL iyimserdir ve karar dayanagi olamaz. Kar/zarar
+  # karari kendi paper motorumuzda verilir (Bolum 15.3).
+  trust_capital_demo_pnl: false

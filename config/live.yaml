@@ -1,0 +1,25 @@
+# Faz 4 — CANLI PARA. Ucuncu bariyer: RUKI_CONFIRM_LIVE=yes-i-understand
+environment: live
+capital:
+  broker: capital_com
+leverage:
+  max_leverage: 1.0        # Faz 4'te kaldirac KAPALI
+strategies:
+  # ─── OLCULEN BEKLENTISI NEGATIF — CANLIDA KAPALI ──────────────────
+  #
+  # base.yaml bunlari ACIK getiriyor ve orada olmasi dogru: paper
+  # bizim olcum motorumuz ve bir stratejinin negatif oldugunu ORADA
+  # olcuyoruz. Ama canlida gercek para var.
+  #
+  #     trend_breakout  -0.3032R  plaseboya karsi t=-2.96 (n=2.395)
+  #     mean_reversion  -0.2848R  plaseboya karsi t=-0.83 (n=321)
+  #
+  # Ikisi de rastgele giristen kotu. Burada acikca kapatiliyorlar;
+  # ayrica sema da koruyor (`_measured_negative_strategies_are_demo_only`)
+  # — iki kat savunma, cunku bu dosyanin bir satirinin sessizce
+  # degismesi gercek para kaybi demektir.
+  trend_breakout: { enabled: false, weight: 1.0 }
+  mean_reversion: { enabled: false, weight: 1.0 }
+  momentum_rank:  { enabled: false, weight: 0.9 }
+  news_reaction:  { enabled: false, weight: 0.7 }
+  core_portfolio: { enabled: false, weight: 1.0 }

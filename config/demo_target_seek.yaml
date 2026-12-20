@@ -1,0 +1,169 @@
+# ══════════════════════════════════════════════════════════════════════
+# HEDEF ARAYICI PROFIL — SADECE DEMO. Canlida/paper'da YUKLENEMEZ.
+# ══════════════════════════════════════════════════════════════════════
+#
+# TALEP: "kesinlikle ayda 10x-15x carpma araliginda sistemi
+#         calistiricaksin ama bunun icin en az risk seviyesini bir
+#         sekilde bul olustur ve entegre et"
+#
+# Bu dosya o talebin BIREBIR karsiligidir: 10x hedefine ulasma
+# olasiligini maksimize eden EN AZ risk seviyesi arandi ve buraya
+# konuldu. Arama `src/analysis/target_seeker.py` icinde, sonuclar
+# `scripts/target_seek.py` ile tekrar uretilebilir.
+#
+# ─── ARAMANIN SONUCU (olculen edge: %53 kazanma, R=1.06) ────────────
+#
+#   Hedef 10x -> en iyi risk %30.0 : ulasma %6.03, IFLAS %60.9
+#   Hedef 15x -> en iyi risk %30.0 : ulasma %2.92, IFLAS %60.9
+#
+#   Yani bu profil, 10x'i 100 denemenin ~6'sinda tutturur ve
+#   ~61'inde hesabi sifirlar. Medyan sonuc 2.000 $ -> 583 $.
+#
+# ─── NEDEN DAHA DUSUK RISK DAHA IYI DEGIL (aramanin ana bulgusu) ────
+#
+#   Sezgi "riski dusurursek daha guvenli 10x yapariz" der. Yanlistir:
+#   dusuk riskle 34 islemde 10x'e ULASILAMAZ, olasilik sifira gider.
+#   Yuksek riskle de iflas hedefiten once gelir. Ikisinin arasinda bir
+#   tepe vardir ve o tepe %30'dur — ama tepenin YUKSEKLIGI %6.03'tur.
+#
+#   Aramanin verdigi cevap "en az risk %30" degil, sudur:
+#   HEDEF, MEVCUT EDGE ILE ULASILABILIR DEGIL. %30 sadece en iyi
+#   basarisizlik olasiligidir.
+#
+# ─── HEDEFIN GERCEK BILETI: SHARPE ORANI ────────────────────────────
+#
+#   g = r + S²/2  (Thorp). Hedeften gereken Sharpe'a cevirince:
+#
+#       aylik 10x -> yillik Sharpe 7.43 gerekiyor
+#       aylik 15x -> yillik Sharpe 8.06 gerekiyor
+#
+#       bizim olculen sistemimiz          : 1.80
+#       belgelenmis en iyi HFT firmasi    : 4.30
+#       HFT market making (spread yakalama): 5.00
+#
+#   Sharpe kaldiracla DEGISMEZ (kaldirac getiriyi de volatiliteyi de
+#   ayni oranda buyutur). Bu yuzden gereken Sharpe bir risk tercihi
+#   degil GIRIS BILETIDIR: o Sharpe olmadan hedef, hicbir risk
+#   seviyesinde ve hicbir enstrumanda ulasilamaz.
+#
+# ─── BU PROFIL NE ICIN VAR ──────────────────────────────────────────
+#
+#   Yukaridaki sayilari demo'da GORMEK icin. Simulasyon ayni cevabi
+#   veriyor ama demo'da gercek emir akisi, gercek spread ve gercek
+#   dolum gecikmesiyle gormek baska bir seydir. Para riski yok.
+#
+#   Bu profil bir KAZANC PLANI DEGILDIR ve oyle sunulmamalidir.
+#
+# ─── DEGISMEYEN DORT SEY ────────────────────────────────────────────
+#   - bracket zorunlu (stopsuz pozisyon yok)              Bolum 11.6
+#   - kalibrasyon kilidi (n<200 iken guven kaldiraca dokunmaz)  12.3a
+#   - E kategorisi hicbir parametreyi degistiremez         Bolum 17.3
+#   - demo PnL'ine guvenilmez                              Bolum 15.3
+# ──────────────────────────────────────────────────────────────────────
+
+environment: demo
+
+capital:
+  broker: capital_com
+
+risk:
+  # %30 bir tercih degil, bir ARAMA SONUCUDUR. 40.000 yol uzerinden
+  # taranan tum risk oranlari icinde P(ay sonu >= 10x) degerini
+  # maksimize eden oran budur (%6.03). Daha dusugu hedefe daha az,
+  # daha yuksegi de daha az ulasir — cunku iflas once gelir.
+  risk_per_trade_pct: 0.30
+  max_daily_loss_pct: 0.50           # tek islem gunu kapatabilir
+  max_weekly_loss_pct: 0.65
+  max_drawdown_pct: 0.70             # tam durus esigi
+  max_concurrent_positions: 8        # 3 -> 8
+  max_margin_used_pct: 0.70          # %40 -> %70 (marj tamponu %30)
+  max_positions_per_sector: 3        # 2 -> 3
+  max_trades_per_week: 40            # 8 -> 40
+  atr_stop_multiple: 2.0
+  default_margin_rate: 0.20
+  min_stop_distance_pct: 0.005
+  max_correlation_for_new: 0.95      # korelasyon kapisi gevsetildi
+
+leverage:
+  max_leverage: 3.0                  # Bolum 12.5 MUTLAK tavani — asilmaz
+  base_leverage: 3.0
+  confidence_band: [0.7, 1.4]
+  vol_target_annual: 0.35            # daha yuksek vol hedefi = daha agresif
+  calibration_min_trades: 200        # DEGISMEZ (Bolum 12.3a)
+  drawdown_ladder:                   # circir gevsetildi ama KALDIRILMADI
+    - {dd: 0.10, mult: 1.00}
+    - {dd: 0.20, mult: 0.75}
+    - {dd: 0.30, mult: 0.50}
+    - {dd: 0.40, mult: 0.25}
+    - {dd: 1.00, mult: 0.00}
+  increase_cadence_days: 30
+  increase_requires_manual_approval: true
+  decrease_immediate: true           # DEGISMEZ (Bolum 12.4)
+
+blackouts:                            # karartmalar korunuyor: bunlar
+  earnings_days_before: 1             # "agresiflik" degil, bilgi
+  earnings_days_after: 1              # asimetrisine karsi korumadir
+  macro_minutes_before: 15
+  macro_minutes_after: 15
+  session_open_minutes: 5
+  session_close_minutes: 10
+
+signals:
+  confluence_threshold: 0.40         # 0.65 -> 0.40 (tek strateji gecebilir)
+  require_llm_approval: false
+  max_signals_per_day: 10            # 2 -> 10
+
+cost:
+  min_edge_to_cost_ratio: 1.5        # 3.0 -> 1.5 (Bolum 13.2'nin altina)
+  slippage_model: atr_based
+  track_realized_slippage: true
+  strategy_penalty_threshold: 2.0
+  penalty_weeks_to_disable: 3
+  default_spread_pct: 0.001
+  overnight_financing_annual: 0.075
+  borrow_fee_annual: 0.01
+  fx_conversion_pct: 0.005
+
+universe:
+  max_symbols_scanned: 300
+  max_symbols_streamed: 40           # Capital.com SERT limiti — degismez
+  price_min_usd: 5
+  price_max_usd: 500
+  min_daily_volume_usd: 5000000      # daha genis evren
+  exclude: [OTC, penny]
+  require_tradable_epic: true
+
+execution:
+  preferred_horizon: swing
+  order_type: marketable_limit
+  bracket_required: true             # DEGISMEZ (Bolum 11.6)
+  cfd_only: true
+  reconcile_interval_seconds: 60
+  max_order_retries: 3
+  marketable_limit_offset_pct: 0.002
+
+validation:
+  trust_capital_demo_pnl: false      # DEGISMEZ (Bolum 15.3)
+  own_paper_engine_required: true
+  min_paper_trades: 100
+  max_backtest_paper_divergence: 0.20
+  max_paper_live_divergence: 0.25
+
+reflect:
+  min_cases_for_param_change: 30
+  min_trades_to_kill_strategy: 50
+  min_trades_to_reweight: 40
+  param_change_cadence_days: 28      # DEGISMEZ (Bolum 17.6)
+  single_trade_influence: 0
+
+strategies:
+  trend_breakout:  { enabled: true,  weight: 1.0 }
+  mean_reversion:  { enabled: true,  weight: 1.0 }
+  momentum_rank:   { enabled: true,  weight: 0.9 }
+  news_reaction:   { enabled: false, weight: 0.7 }   # haber verisi gelince acilir
+  core_portfolio:  { enabled: false, weight: 1.0 }
+
+monitoring:
+  daily_report_time: "23:00"
+  weekly_report_day: "sunday"
+  watchdog_timeout_seconds: 60

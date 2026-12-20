@@ -1,0 +1,95 @@
+# Ruki — Oracle Cloud Always Free (Ampere A1, ARM64) hedefli yigin.
+# Tum imajlar cok mimarili; ayni compose hem Apple Silicon'da hem Ampere'de calisir.
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: ruki-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-ruki}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ruki_local_dev}
+      POSTGRES_DB: ${POSTGRES_DB:-ruki}
+      # Bolum 20.1: sunucu saati kaymasi mum agregasyonunu sessizce bozar.
+      TZ: UTC
+      PGTZ: UTC
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-ruki} -d ${POSTGRES_DB:-ruki}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: ruki-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--save", "60", "1"]
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: ruki-app
+    restart: unless-stopped
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+    env_file: [.env]
+    environment:
+      POSTGRES_HOST: postgres
+      REDIS_HOST: redis
+      TZ: UTC
+    volumes:
+      - ./data:/app/data
+      - ./logs:/app/logs
+      - ./config:/app/config:ro
+    command: ["python", "-m", "src.orchestrator", "--env", "${RUKI_ENV:-paper}"]
+    healthcheck:
+      # Watchdog heartbeat dosyasi 120 sn'den eskiyse konteyner saglıksiz sayilir.
+      test: ["CMD", "python", "-m", "src.monitoring.healthcheck"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+
+  dashboard:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: ruki-dashboard
+    restart: unless-stopped
+    depends_on:
+      postgres: {condition: service_healthy}
+    env_file: [.env]
+    environment:
+      POSTGRES_HOST: postgres
+      REDIS_HOST: redis
+      TZ: UTC
+    ports:
+      - "8501:8501"
+    volumes:
+      - ./data:/app/data
+      - ./config:/app/config:ro
+    command:
+      - streamlit
+      - run
+      - src/monitoring/dashboard.py
+      - --server.port=8501
+      - --server.address=0.0.0.0
+      - --server.headless=true
+
+volumes:
+  pgdata:
+  redisdata:

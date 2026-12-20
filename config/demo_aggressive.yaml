@@ -1,0 +1,138 @@
+# ══════════════════════════════════════════════════════════════════════
+# AGRESIF DEMO PROFILI — SADECE DEMO. Canlida YUKLENEMEZ.
+# ══════════════════════════════════════════════════════════════════════
+#
+# Amac: "demo hesapta agresif davranalim" talebinin somut karsiligi.
+# Her risk parametresi, spesifikasyonun izin verdigi tavana cekildi.
+#
+# ─── BU PROFILI KULLANMADAN ONCE OKU ────────────────────────────────
+#
+# 1. Bu profil Faz 4 config'ine gore yaklasik 15 KAT daha fazla risk
+#    alir (islem basina %1 -> %5, eszamanli 3 -> 8, haftalik 8 -> 40).
+#
+# 2. Bolum 15.3: Capital.com demo dolumları deterministik, slipaj yok
+#    sayiliyor. Bu profille demo'da cikan HER SONUC iyimserdir ve
+#    `validation.trust_capital_demo_pnl: false` hala gecerlidir.
+#
+# 3. OLCULEN GERCEK: her iki strateji de NEGATIF beklentiye sahip
+#    (trend_breakout -0.205R, mean_reversion -0.246R). Negatif
+#    beklentide pozisyon buyutmek getiriyi degil KAYBIN HIZINI artirir.
+#    Monte Carlo (20.000 simulasyon, mevcut olculen performansla):
+#
+#        risk %5  -> hedefe ulasma %0.00, medyan sonuc  856 $
+#        risk %10 -> hedefe ulasma %0.00, IFLAS %62,    medyan 394 $
+#        risk %25 -> hedefe ulasma %0.00, IFLAS %99.6,  medyan 345 $
+#
+#    Yani bu profil, edge duzelmeden once bir HIZ TESTIDIR, bir
+#    kazanc plani degil. `scripts/measure_edge.py` beklentiyi pozitife
+#    cevirdiginde profil anlamli hale gelir.
+#
+# 4. Degismeyen dort sey (bunlar pazarliga acik degil):
+#    - bracket zorunlu (stopsuz pozisyon yok)          Bolum 11.6
+#    - kalibrasyon kilidi (n<200 iken guven kaldiraca dokunmaz)  12.3a
+#    - E kategorisi hicbir parametreyi degistiremez     17.3
+#    - demo PnL'ine guvenilmez                          15.3
+# ──────────────────────────────────────────────────────────────────────
+
+environment: demo
+
+capital:
+  broker: capital_com
+
+risk:
+  risk_per_trade_pct: 0.05           # %1 -> %5  (2.000 $'da 100 $)
+  max_daily_loss_pct: 0.15           # %2 -> %15
+  max_weekly_loss_pct: 0.25          # %4 -> %25
+  max_drawdown_pct: 0.40             # %10 -> %40 (tam durus esigi)
+  max_concurrent_positions: 8        # 3 -> 8
+  max_margin_used_pct: 0.70          # %40 -> %70 (marj tamponu %30)
+  max_positions_per_sector: 3        # 2 -> 3
+  max_trades_per_week: 40            # 8 -> 40
+  atr_stop_multiple: 2.0
+  default_margin_rate: 0.20
+  min_stop_distance_pct: 0.005
+  max_correlation_for_new: 0.95      # korelasyon kapisi gevsetildi
+
+leverage:
+  max_leverage: 3.0                  # Bolum 12.5 MUTLAK tavani — asilmaz
+  base_leverage: 3.0
+  confidence_band: [0.7, 1.4]
+  vol_target_annual: 0.35            # daha yuksek vol hedefi = daha agresif
+  calibration_min_trades: 200        # DEGISMEZ (Bolum 12.3a)
+  drawdown_ladder:                   # circir gevsetildi ama KALDIRILMADI
+    - {dd: 0.10, mult: 1.00}
+    - {dd: 0.20, mult: 0.75}
+    - {dd: 0.30, mult: 0.50}
+    - {dd: 0.40, mult: 0.25}
+    - {dd: 1.00, mult: 0.00}
+  increase_cadence_days: 30
+  increase_requires_manual_approval: true
+  decrease_immediate: true           # DEGISMEZ (Bolum 12.4)
+
+blackouts:                            # karartmalar korunuyor: bunlar
+  earnings_days_before: 1             # "agresiflik" degil, bilgi
+  earnings_days_after: 1              # asimetrisine karsi korumadir
+  macro_minutes_before: 15
+  macro_minutes_after: 15
+  session_open_minutes: 5
+  session_close_minutes: 10
+
+signals:
+  confluence_threshold: 0.40         # 0.65 -> 0.40 (tek strateji gecebilir)
+  require_llm_approval: false
+  max_signals_per_day: 10            # 2 -> 10
+
+cost:
+  min_edge_to_cost_ratio: 1.5        # 3.0 -> 1.5 (Bolum 13.2'nin altina)
+  slippage_model: atr_based
+  track_realized_slippage: true
+  strategy_penalty_threshold: 2.0
+  penalty_weeks_to_disable: 3
+  default_spread_pct: 0.001
+  overnight_financing_annual: 0.075
+  borrow_fee_annual: 0.01
+  fx_conversion_pct: 0.005
+
+universe:
+  max_symbols_scanned: 300
+  max_symbols_streamed: 40           # Capital.com SERT limiti — degismez
+  price_min_usd: 5
+  price_max_usd: 500
+  min_daily_volume_usd: 5000000      # daha genis evren
+  exclude: [OTC, penny]
+  require_tradable_epic: true
+
+execution:
+  preferred_horizon: swing
+  order_type: marketable_limit
+  bracket_required: true             # DEGISMEZ (Bolum 11.6)
+  cfd_only: true
+  reconcile_interval_seconds: 60
+  max_order_retries: 3
+  marketable_limit_offset_pct: 0.002
+
+validation:
+  trust_capital_demo_pnl: false      # DEGISMEZ (Bolum 15.3)
+  own_paper_engine_required: true
+  min_paper_trades: 100
+  max_backtest_paper_divergence: 0.20
+  max_paper_live_divergence: 0.25
+
+reflect:
+  min_cases_for_param_change: 30
+  min_trades_to_kill_strategy: 50
+  min_trades_to_reweight: 40
+  param_change_cadence_days: 28      # DEGISMEZ (Bolum 17.6)
+  single_trade_influence: 0
+
+strategies:
+  trend_breakout:  { enabled: true,  weight: 1.0 }
+  mean_reversion:  { enabled: true,  weight: 1.0 }
+  momentum_rank:   { enabled: true,  weight: 0.9 }
+  news_reaction:   { enabled: false, weight: 0.7 }   # haber verisi gelince acilir
+  core_portfolio:  { enabled: false, weight: 1.0 }
+
+monitoring:
+  daily_report_time: "23:00"
+  weekly_report_day: "sunday"
+  watchdog_timeout_seconds: 60

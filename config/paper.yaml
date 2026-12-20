@@ -1,0 +1,6 @@
+# Faz 3a — KENDI paper motorumuz. Asil karar mercii burasi (Bolum 15.3).
+environment: paper
+capital:
+  broker: mock
+execution:
+  bracket_required: true

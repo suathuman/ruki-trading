@@ -1,0 +1,32 @@
+# Ruki intraday veri birikimi — Bolum 2.1'in asil tezini test edebilmek icin
+#
+# NEDEN GUNLUK: yfinance 15dk mumlari icin yalnizca son ~60 gunu verir.
+# Bugun indirilmeyen gun YARIN ARTIK ALINAMAZ. Birikim gecikmesi kalici
+# veri kaybidir.
+#
+# Kurulum:
+#   crontab -l > /tmp/cron; cat deploy/ruki-accumulate.cron >> /tmp/cron
+#   crontab /tmp/cron
+#
+# Saat: 21:30 UTC = 17:30 ET, kapanistan 1.5 saat sonra (gec dolumlar otursun).
+30 21 * * 1-5 cd /opt/ruki && .venv/bin/python scripts/accumulate_intraday.py --timeframe 15m >> logs/accumulate.log 2>&1
+
+# SEC EDGAR dosyalamalari — haftalik yeterli (submissions API tam gecmis verir)
+0 6 * * 6 cd /opt/ruki && .venv/bin/python scripts/download_filings.py --years 1 >> logs/filings.log 2>&1
+
+# Gunluk mumlar — gecmisi kaybolmaz ama guncel kalmali
+0 22 * * 1-5 cd /opt/ruki && .venv/bin/python scripts/download_history.py --years 1 >> logs/daily.log 2>&1
+
+# Shadow mode — earnings_drift sinyallerini kaydeder, ISLEM YAPMAZ.
+#
+# NEDEN GUNLUK: coklu test duzeltmesini asmanin tek mesru yolu ARANMAMIS
+# veridir. Her gecen gun taze orneklem buyur; ~10 ay sonra (n=100) karar
+# verilebilir hale gelir.
+0 23 * * 1-5 cd /opt/ruki && .venv/bin/python scripts/run_shadow.py >> logs/shadow.log 2>&1
+
+# Veri tazeligi kontrolu — TUM birikim islerinden SONRA.
+#
+# Korunan senaryo: cron sessizce basarisiz olur, uc ay sonra fark edilir.
+# Gunluk mumda telafi edilebilir; INTRADAY'DE KALICI KAYIP (kayan pencere).
+# Cikis: 0=saglikli 1=uyari 2=kritik
+0 0 * * 2-6 cd /opt/ruki && .venv/bin/python scripts/check_health.py --alert >> logs/health.log 2>&1

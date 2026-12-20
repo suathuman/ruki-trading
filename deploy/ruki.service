@@ -1,0 +1,34 @@
+# Oracle Cloud Always Free (Ampere A1) systemd birimi — Bölüm 20.1
+#
+# Kurulum:
+#   sudo cp deploy/ruki.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now ruki
+#
+# NTP ZORUNLU (Bölüm 20.1): sunucu saati 2 sn kaysa mum agregasyonu
+# SESSİZCE bozulur.
+#   sudo systemctl enable --now chronyd
+
+[Unit]
+Description=Ruki otonom islem sistemi
+Requires=docker.service
+After=docker.service network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=3
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/opt/ruki
+EnvironmentFile=/opt/ruki/.env
+
+ExecStartPre=/usr/bin/docker compose pull --ignore-pull-failures
+ExecStart=/usr/bin/docker compose up -d --remove-orphans
+ExecStop=/usr/bin/docker compose down
+
+# 3 ardisik fail -> alarm (Bolum 20.1). StartLimitBurst asilinca systemd
+# birimi failed durumunda birakir; OnFailure ile bildirim tetiklenir.
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target
