@@ -401,6 +401,10 @@ class PaperEngine:
                         f"{ticker} kapatma dolmadi ({result.status.value}: "
                         f"{result.reject_reason}) — pozisyon brokerda acik"
                     )
+                # Brokerda kapanmis; onay bir fiyat tasiyorsa (PENDING ama seviyeli)
+                # o, bu kapanisin kendi fiyatidir.
+                if exit_price is None and result.filled_price:
+                    exit_price = result.filled_price
         # Cikis fiyati hala bilinmiyorsa (FILLED ama onay seviyesi yok, ya da
         # brokerda zaten kapanmis): girisi cikis saymak (PnL 0) yerine
         # mutabakatin kullandigi GERCEKLESEN fiyat (enjekte edilir).

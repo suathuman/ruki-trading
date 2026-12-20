@@ -65,3 +65,16 @@ def test_filled_kapatma_seviyesiz_ise_gerceklesen_cikis_fiyati_cozulur(eng, conf
     e.exit_price_resolver = lambda position: (123.0, "broker gerceklesen")
     rec = e.close_position("AAPL", reason="time")
     assert rec.exit_price == 123.0
+
+
+def test_pending_kapatmanin_onay_seviyesi_brokerda_kapaliysa_kullanilir(eng, config):  # noqa: ANN001
+    """Durumu belirsiz (PENDING) ama fiyat tasiyan onay: pozisyon brokerda artik
+    yoksa bu fiyat, giris fiyatina (PnL 0) dusmekten iyidir."""
+    e, broker = eng
+    _ac(e, config)
+    pos = broker.get_positions()[0]
+    broker.close_position(pos.broker_deal_id)  # brokerda gercekten kapandi
+    broker.close_position = lambda deal_id, size=None: OrderResult(
+        deal_id, OrderStatus.PENDING, broker_deal_id=deal_id, filled_price=111.0)
+    rec = e.close_position("AAPL", reason="time")
+    assert rec.exit_price == 111.0
