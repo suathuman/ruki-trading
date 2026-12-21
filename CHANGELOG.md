@@ -59,8 +59,9 @@ Commit messages in the history are written in Turkish; entries below are summari
 - Late-filled orders adopted after an in-flight timeout now count against the daily signal cap,
   send an entry notification and are no longer re-evaluated in the same tick.
 - Entry fills confirmed without a price resolve the real entry price from the broker position
-  (matched by deal id); if unresolved, no fake zero-slippage observation is recorded, and the
-  entry notification no longer crashes the scan tick.
+  (matched by deal id); if unresolved, no fake zero-slippage observation is recorded in the cost
+  tracker, and the entry notification no longer crashes the scan tick. (Known gap: the trade
+  record/classification of such an unresolved fill still shows zero entry slippage.)
 
 ## [0.2.0] - 2026-09-15
 
