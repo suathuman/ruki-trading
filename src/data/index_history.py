@@ -188,8 +188,11 @@ class WikipediaIndexHistory:
             log.warning("wikipedia revizyon %s HTTP %s", revision_id, resp.status_code)
             return set()
 
+        # flavor="lxml": varsayilan ["lxml","bs4"] tablo bulamayinca bs4+html5lib
+        # yedegine duser; html5lib kurulu degilse ImportError ValueError gibi
+        # yakalanmaz ve "tablo yok" durumu cokme olur (temiz kurulumda goruldu).
         try:
-            tables = pd.read_html(io.StringIO(resp.text))
+            tables = pd.read_html(io.StringIO(resp.text), flavor="lxml")
         except ValueError:
             log.warning("revizyon %s icinde tablo bulunamadi", revision_id)
             return set()
