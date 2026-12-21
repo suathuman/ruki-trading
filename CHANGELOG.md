@@ -7,6 +7,8 @@ Commit messages in the history are written in Turkish; entries below are summari
 ## [Unreleased]
 
 ### Added
+- Tests for the Streamlit dashboard (driven headless via `AppTest`, no port), healthcheck,
+  shadow store and tax report (54 tests; dashboard 0% -> 90%).
 - First tests for `src/learn` (157 tests; statistics checked against scipy, deflated Sharpe,
   Benjamini-Hochberg, validation boundaries); all learn modules at 99-100% line coverage.
 - Attended-restart runbook `docs/YENIDEN_BASLATMA.md` (checks, rollback to the running commit).
@@ -39,6 +41,13 @@ Commit messages in the history are written in Turkish; entries below are summari
   python-dotenv 1.2.2, streamlit 1.66.1, pillow 13.0.0. The audit job in CI is now blocking.
 
 ### Fixed
+- Tax report: the tax year was cut at UTC midnight while the report shows Zurich time; trades
+  closed between 00:00 and 01:00/02:00 Zurich on 1 January landed in the previous year. Now cut
+  at Europe/Zurich midnight.
+- Tax report: `backfill_fx_rates` overwrote an FX rate recorded at trade time; it now only fills
+  missing rates.
+- Shadow store: one valid-JSON line with missing fields made `load()` raise and broke
+  evaluate/stats/pending; such lines are now skipped with a warning.
 - Hypothesis learning: distinct setups extracted from the same text window were merged as
   duplicates (shared entry text), silently dropping hypotheses and lowering `n_trials` for the
   deflated-Sharpe test; synonym aliases matched inside other words ("orb" in "forbes").

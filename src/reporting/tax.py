@@ -215,8 +215,11 @@ def build_report(session, year: int, environment: str = "live") -> TaxReport:  #
     from src.db.models import Trade
     from src.utils.timeutils import UTC
 
-    start = datetime(year, 1, 1, tzinfo=UTC)
-    end = datetime(year + 1, 1, 1, tzinfo=UTC)
+    # Vergi yili Europe/Zurich yerel saatine gore kesilir (CSV/rapor da
+    # Zurich saatiyle gosterir). Zurich gece yarisi (DST'yi zoneinfo
+    # halleder) UTC'ye cevrilip DB ile karsilastirilir.
+    start = datetime(year, 1, 1, tzinfo=DISPLAY_TZ).astimezone(UTC)
+    end = datetime(year + 1, 1, 1, tzinfo=DISPLAY_TZ).astimezone(UTC)
 
     trades = session.execute(
         select(Trade).where(
@@ -288,8 +291,11 @@ def backfill_fx_rates(session, dry_run: bool = True) -> tuple[int, int]:  # noqa
         if open_rate is None or close_rate is None:
             continue
         if not dry_run:
-            trade.chf_rate_open = open_rate.rate
-            trade.chf_rate_close = close_rate.rate
+            # Islem aninda kaydedilmis kur asla ezilmez; yalniz eksikler dolar.
+            if trade.chf_rate_open is None:
+                trade.chf_rate_open = open_rate.rate
+            if trade.chf_rate_close is None:
+                trade.chf_rate_close = close_rate.rate
         filled += 1
 
     return len(missing), filled

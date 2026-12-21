@@ -48,7 +48,11 @@ class ShadowStore:
             except json.JSONDecodeError:
                 log.warning("bozuk shadow satiri atlandi")
                 continue
-            record = ShadowSignal.from_dict(payload)
+            try:
+                record = ShadowSignal.from_dict(payload)
+            except (KeyError, TypeError, ValueError, AttributeError):
+                log.warning("gecersiz sema shadow satiri atlandi")
+                continue
             # Append-only: ayni kimlik icin SON kayit gecerlidir
             # (olgunlastirma bir guncelleme satiri yazar).
             records[record.signal_id] = record
