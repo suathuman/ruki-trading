@@ -54,6 +54,11 @@ Commit messages in the history are written in Turkish; entries below are summari
 - Used margin is computed with each instrument's margin rate instead of the default rate.
 - Broker positions without a deal id are logged as errors (possible unmanaged exposure).
 - The daily signal cap now resets on the ET trading day instead of the UTC date.
+- Late-filled orders adopted after an in-flight timeout now count against the daily signal cap,
+  send an entry notification and are no longer re-evaluated in the same tick.
+- Entry fills confirmed without a price resolve the real entry price from the broker position
+  (matched by deal id); if unresolved, no fake zero-slippage observation is recorded, and the
+  entry notification no longer crashes the scan tick.
 
 ## [0.2.0] - 2026-09-15
 

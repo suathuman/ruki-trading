@@ -193,6 +193,10 @@ class PaperEngine:
         # Brokerda zaten kapanmis pozisyonun gerceklesen cikis fiyati cozucusu
         # (position -> (fiyat, kaynak)); orkestrator enjekte eder.
         self.exit_price_resolver = None
+        # Onay seviyesi olmayan (FILLED ama fiyatsiz) GIRIS dolumunun
+        # gerceklesen fiyat cozucusu: (ticker, broker_deal_id) -> fiyat | None.
+        # Orkestrator enjekte eder; backtest/mock yolunda None kalir.
+        self.entry_price_resolver = None
         self.cost_model = CostModel(config.cost)
         self.costs = cost_tracker or RealizedCostTracker(config.cost)
         self.state = PaperEngineState(
@@ -231,7 +235,23 @@ class PaperEngine:
 
         result = outcome.result
         assert result is not None
-        fill_price = result.filled_price or signal.entry_price
+        fill_price = result.filled_price
+        if not fill_price and self.entry_price_resolver is not None:
+            try:
+                resolved = self.entry_price_resolver(signal.ticker, result.broker_deal_id)
+                fill_price = float(resolved) if resolved else None
+            except Exception:  # noqa: BLE001 — cozulemezse asagidaki geri dusus
+                log.exception("%s gerceklesen giris fiyati cozulemedi", signal.ticker)
+                fill_price = None
+        # Fiyat OLCULMEDIYSE sinyal fiyati yazilir ama kayma gozlemi
+        # KAYDEDILMEZ: uydurma bir "0 kayma" gercek kayma olcumunu kirletir.
+        price_measured = bool(fill_price)
+        if not fill_price:
+            log.warning(
+                "%s dolumunda fiyat yok — giris fiyati olarak sinyal fiyati yazildi, "
+                "kayma gozlemi atlandi", signal.ticker,
+            )
+            fill_price = signal.entry_price
         filled = result.filled_size
 
         position_ts = now_utc()
@@ -257,20 +277,21 @@ class PaperEngine:
         self.state.trades_this_week += 1
         self._persist(position, epic)
 
-        # Bolum 13.4: gerceklesen slipaj HER dolumda olculur.
-        self.costs.record(
-            SlippageObservation(
-                strategy=signal.strategy,
-                ticker=signal.ticker,
-                regime=signal.regime.value,
-                ts=position.entry_ts,
-                expected_price=signal.entry_price,
-                filled_price=fill_price,
-                size=filled,
-                direction=signal.direction,
-                modeled_cost_usd=max(estimated_cost, 1e-9),
+        # Bolum 13.4: gerceklesen slipaj HER (fiyati olculmus) dolumda olculur.
+        if price_measured:
+            self.costs.record(
+                SlippageObservation(
+                    strategy=signal.strategy,
+                    ticker=signal.ticker,
+                    regime=signal.regime.value,
+                    ts=position.entry_ts,
+                    expected_price=signal.entry_price,
+                    filled_price=fill_price,
+                    size=filled,
+                    direction=signal.direction,
+                    modeled_cost_usd=max(estimated_cost, 1e-9),
+                )
             )
-        )
 
         if position.is_partial:
             log.warning(

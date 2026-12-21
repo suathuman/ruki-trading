@@ -263,6 +263,7 @@ class Orchestrator:
             on_trade_closed=self._classify_closed_trade,
         )
         self.paper.exit_price_resolver = self._realized_exit_price
+        self.paper.entry_price_resolver = self._broker_entry_price
         # ALARM DEFTERI — Telegram'in yerine.
         #
         # Sistem otonom calisir ve kullanici sisteme GIRIP kontrol eder.
@@ -787,6 +788,10 @@ class Orchestrator:
                 continue
             if self._has_inflight_order(candidate.ticker, now):
                 continue
+            # Kilit, gec dolan emri AZ ONCE sahiplenmis olabilir: pozisyon
+            # artik yerelde. Zincire devam etmek ikinci giris denemesi olur.
+            if candidate.ticker in self.paper.state.positions:
+                continue
             ctx = candidate.context
             if ctx is None:
                 continue
@@ -981,12 +986,18 @@ class Orchestrator:
             return
 
         self._inflight_orders.pop(signal.ticker, None)
+        # Bildirimde DEFTERE YAZILAN giris fiyati kullanilir: onay seviyesi
+        # olmayan dolumda `filled_price` None'dir ve `:.2f` tick'i dusururdu.
+        booked = self.paper.state.positions.get(signal.ticker)
+        entry_px = booked.entry_price if booked is not None else (
+            outcome.result.filled_price or signal.entry_price
+        )
         self._signals_today += 1
         REGISTRY.increment("positions_opened")
         self.state.trades_this_week += 1
         self.notifier.send(
             f"GIRIS {signal.ticker} {signal.direction.value} {outcome.result.filled_size:.4f} @ "
-            f"{outcome.result.filled_price:.2f}\n"
+            f"{entry_px:.2f}\n"
             f"stop {signal.stop_price:.2f} | hedef {signal.target_price:.2f} | "
             f"guven {signal.confidence:.2f}\n"
             f"NEDEN: {sealed.neden_calismali[:200]}\n"
@@ -1176,6 +1187,20 @@ class Orchestrator:
             )
             self._inflight_orders.pop(ticker, None)
             REGISTRY.increment("positions_adopted")
+            # Gec dolan emir de BUGUNUN bir sinyalidir: sayilmazsa gunluk
+            # sinyal siniri gec dolumlarla sessizce delinir. (Yeniden
+            # baslatmada kurtarilan pozisyonlar `_recover_positions`
+            # yolundan gelir ve SAYILMAZ.)
+            bugun = self._signal_day(now)
+            if self._signals_day != bugun:
+                self._signals_day, self._signals_today = bugun, 0
+            self._signals_today += 1
+            self.notifier.send(
+                f"GIRIS (gec dolum) {ticker} {inflight.signal.direction.value} "
+                f"{filled.size:.4f} @ {filled.entry_price:.2f}\n"
+                f"stop {filled.stop_price or inflight.signal.stop_price:.2f} | "
+                f"hedef {filled.take_profit or inflight.signal.target_price:.2f}"
+            )
             return False
 
         if still_working:
@@ -2007,6 +2032,22 @@ class Orchestrator:
                 )
 
         return applied
+
+    def _broker_entry_price(self, ticker: str, deal_id: str | None) -> float | None:
+        """Onayinda seviye olmayan giris dolumunun brokerdeki gercek fiyati.
+
+        Yalnizca deal id ESLESIRSE fiyat dondurur: ayni epic'te baska bir
+        pozisyonun fiyatini almak, olculmemis bir fiyati olculmus gibi
+        yazmaktir. Bulunamazsa None — cagiran sinyal fiyatina duser ve
+        kayma gozlemini ATLAR.
+        """
+        if not deal_id:
+            return None
+        for p in self.broker.get_positions():
+            if p.broker_deal_id == deal_id and p.entry_price:
+                return float(p.entry_price)
+        log.warning("%s giris fiyati brokerde bulunamadi (deal %s)", ticker, deal_id)
+        return None
 
     def _realized_exit_price(self, position) -> tuple[float, str]:  # noqa: ANN001
         """Kapanmis pozisyonun cikis fiyati ve o fiyatin NEREDEN geldigi.
