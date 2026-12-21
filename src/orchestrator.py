@@ -78,6 +78,7 @@ from src.risk.engine import RiskEngine
 from src.risk.killswitch import KillSwitch, Watchdog, default_state_path
 from src.risk.limits import PortfolioState
 from src.risk.sizing import calculate_size
+from src.risk.state_store import RiskStateError, RiskStateStore, default_path as default_risk_state_path
 from src.signals.aggregator import Abstention, SignalAggregator
 from src.signals.calibration import evaluate_calibration
 from src.strategies.base import Strategy, build_default_registry
@@ -172,6 +173,7 @@ class Orchestrator(ReportingMixin, HelpersMixin, ReconciliationMixin, ExitsMixin
         calendar: MarketCalendar | None = None,
         strategies: list[Strategy] | None = None,
         control_state_path: Path | str | None = None,
+        risk_state_path: Path | str | None = None,
     ) -> None:
         self.config = config
         self.calendar = calendar or get_calendar("NYSE")
@@ -275,6 +277,8 @@ class Orchestrator(ReportingMixin, HelpersMixin, ReconciliationMixin, ExitsMixin
             position_store=self.position_store,
             trade_store=self.trade_store,
             on_trade_closed=self._classify_closed_trade,
+            pnl_to_account=self._pnl_to_account,
+            on_state_change=self._persist_risk_state,
         )
         self.paper.exit_price_resolver = self._realized_exit_price
         self.paper.entry_price_resolver = self._broker_entry_price
@@ -366,6 +370,16 @@ class Orchestrator(ReportingMixin, HelpersMixin, ReconciliationMixin, ExitsMixin
             equity=config.capital.initial_equity_usd,
             peak_equity=config.capital.initial_equity_usd,
         )
+        # deal_id -> brokerce bildirilen gerceklesmemis PnL (hesap birimi);
+        # yalnizca _reconcile gunceller; kapilarda yalniz yerelde tutulanlar sayilir.
+        self._unrealized_by_deal: dict[str, float] = {}
+        self._last_rebase_at: str | None = None
+        # Risk durumu YALNIZCA main()'den gecilen yola kalici yazilir; testler
+        # None verir (gercek data/ dosyasina dokunmaz).
+        self._risk_store = RiskStateStore(risk_state_path) if risk_state_path else None
+        self._risk_week_restored = False
+        self._risk_keys_saved: tuple = (None, None)
+        self._restore_risk_state()
         self.feed = FeedHeartbeat("market_data", max_silence_seconds=config.data.max_staleness_seconds * 12)
 
         # --- CANLI KOTASYON AKISI (Bolum 7.1 KATMAN 2) ---
@@ -377,6 +391,85 @@ class Orchestrator(ReportingMixin, HelpersMixin, ReconciliationMixin, ExitsMixin
     # ------------------------------------------------------------------
     # Kurulum
     # ------------------------------------------------------------------
+
+    def _pnl_to_account(self, pnl: float, position) -> float:  # noqa: ANN001
+        """Enstruman birimindeki PnL'i hesap birimine cevirir.
+
+        `fx.rate` = 1 hesap birimi kac enstruman birimi (bkz.
+        _evaluate_candidates). Kur bilinmiyorsa ozdeslik + uyari: kapanisi
+        durdurmak, acik pozisyonu brokerda yetim birakmaktan kotudur.
+        """
+        info = self.instruments.get(position.signal.ticker)
+        currency = getattr(info, "currency", None) or "USD"
+        rate = self.fx.rate(currency)
+        if rate is None or rate <= 0:
+            log.warning(
+                "%s: %s kuru bilinmiyor — PnL hesap birimine CEVRILMEDI (ozdeslik)",
+                position.signal.ticker, currency,
+            )
+            return pnl
+        return pnl / rate
+
+    def _persist_risk_state(self) -> None:
+        if self._risk_store is None:
+            return
+        st = self.paper.state
+        self._risk_store.save(st, self._last_rebase_at)
+        self.state.equity, self.state.peak_equity = st.equity, st.peak_equity
+        self._risk_keys_saved = (st._day_key, st._week_key)
+
+    def _persist_if_counter_keys_rolled(self) -> None:
+        st = self.paper.state
+        if self._risk_store is not None and (st._day_key, st._week_key) != self._risk_keys_saved:
+            try:
+                self._persist_risk_state()
+            except Exception:  # noqa: BLE001
+                log.exception("risk durumu kaydedilemedi")
+
+    def _restore_risk_state(self) -> None:
+        """Ozkaynak/tepe HER ZAMAN, gunluk/haftalik sayaclar yalniz AYNI gun/hafta ise."""
+        if self._risk_store is None:
+            return
+        try:
+            saved = self._risk_store.load()
+        except RiskStateError as exc:
+            log.critical("risk durumu okunamadi (%s) — config'ten baslaniyor", exc)
+            with contextlib.suppress(OSError):
+                import shutil
+
+                bak = self._risk_store.path.with_name(
+                    f"{self._risk_store.path.name}.corrupt-{int(time.time())}"
+                )
+                shutil.copy2(self._risk_store.path, bak)
+            self.notifier.critical(
+                f"Risk durumu dosyasi okunamadi ({exc}): ozkaynak/tepe/zarar sayaclari "
+                "config'ten basladi — drawdown ve zarar limitleri onceki zarari GORMEZ. "
+                "Dosyayi elle kontrol et.",
+                source="risk_state",
+            )
+            return
+        if saved is None:
+            return
+        self._last_rebase_at = saved.get("last_rebase_at")
+        st = self.paper.state
+        st.equity, st.peak_equity = saved["equity"], saved["peak_equity"]
+        local = to_market(now_utc())
+        day, week = local.date(), local.isocalendar()[:2]
+        if saved["day_key"] == day:
+            st.realized_pnl_today = saved["realized_pnl_today"]
+            st._day_key = day
+        if saved["week_key"] == week:
+            st.realized_pnl_week = saved["realized_pnl_week"]
+            st.trades_this_week = saved["trades_this_week"]
+            st._week_key = week
+            self._risk_week_restored = True
+        self.state.equity, self.state.peak_equity = st.equity, st.peak_equity
+        self._risk_keys_saved = (st._day_key, st._week_key)
+        log.info(
+            "risk durumu geri yuklendi: ozkaynak %.2f, tepe %.2f, bugun %.2f, hafta %.2f (%d islem)",
+            st.equity, st.peak_equity, st.realized_pnl_today, st.realized_pnl_week,
+            st.trades_this_week,
+        )
 
     def _build_stream(self) -> tuple[MarketStream | None, CapitalStreamClient | None]:
         """Canli kotasyon akisini kurar — YALNIZCA gercek broker varsa.
@@ -561,6 +654,47 @@ class Orchestrator(ReportingMixin, HelpersMixin, ReconciliationMixin, ExitsMixin
             log.exception("kontrol durumu senkronu basarisiz — guvenli taraf: kill switch")
             with contextlib.suppress(Exception):
                 self.kill.on_exception(RuntimeError("kontrol durumu senkronu basarisiz"))
+            return
+        try:
+            self._apply_rebase_request()
+        except Exception:  # noqa: BLE001 — rebase hatasi tick'i dusurmez; tepe KORUNUR
+            log.exception("tepe rebase istegi uygulanamadi")
+
+    def _apply_rebase_request(self) -> None:
+        """`control.py --reset NOT --rebase-peak`: tepe := mevcut defter ozkaynagi.
+
+        Yalniz kill switch ACIKKEN (reset uygulandiktan sonra) ve istek en son
+        uygulanan rebase'den YENIYSE; en fazla bir kez (zaman damgasi risk
+        durumuna yazilir).
+        """
+        path = getattr(self.kill, "_state_path", None)
+        if path is None or self.kill.is_engaged:
+            return
+        from src.risk.killswitch import ControlStateError, _parse_dt, load_state
+
+        try:
+            req = load_state(path).get("rebase_request")
+        except ControlStateError:
+            return
+        if not isinstance(req, dict) or not str(req.get("note", "")).strip():
+            return
+        at = _parse_dt(req.get("at"))
+        if at is None:
+            return
+        last = _parse_dt(self._last_rebase_at) if self._last_rebase_at else None
+        if last is not None and at <= last:
+            return
+        st = self.paper.state
+        old, new = st.peak_equity, st.equity
+        st.peak_equity = new
+        self._last_rebase_at = str(req["at"])
+        self._persist_risk_state()
+        note = str(req["note"]).strip()
+        log.warning("tepe ozkaynak REBASE edildi: %.2f -> %.2f (%s)", old, new, note)
+        self.notifier.critical(
+            f"Tepe ozkaynak elle rebase edildi: {old:.2f} -> {new:.2f}. Not: {note}",
+            source="risk_state",
+        )
 
     def _tick(self) -> None:
         """Tek bir dongu adimi."""
@@ -1001,6 +1135,14 @@ class Orchestrator(ReportingMixin, HelpersMixin, ReconciliationMixin, ExitsMixin
         log.info("pozisyon acildi: %s (%d ozellik dondu)", signal.ticker, snapshot.feature_count)
 
     def _recover_positions(self) -> None:
+        try:
+            self._recover_positions_inner()
+        finally:
+            # Hafta-sayaci bastirmasi YALNIZ acilis kurtarmasi icindir; sonraki
+            # sahiplenmeler (gec dolan emir) yeni islemdir ve sayilir.
+            self._risk_week_restored = False
+
+    def _recover_positions_inner(self) -> None:
         """Yeniden baslatmada acik pozisyonlari SAHIPLENIR.
 
         Bu metod olmadan her yeniden baslatma bir insan mudahalesi
@@ -1076,6 +1218,8 @@ class Orchestrator(ReportingMixin, HelpersMixin, ReconciliationMixin, ExitsMixin
                 broker_position=bpos,
                 sector=self.sectors.get(ticker),
                 entry_ts=record.get("opened_at") if record else None,
+                # Geri yuklenen haftalik sayac bu islemi zaten icerir.
+                count_trade=not self._risk_week_restored,
             )
 
         if recovered or orphaned:
@@ -1619,6 +1763,9 @@ class Orchestrator(ReportingMixin, HelpersMixin, ReconciliationMixin, ExitsMixin
         # Bu, 9 Eylul'de yasanan kilidin ayni ailesinden ikinci bir
         # kapidir: orada gec dolan emir, burada dolan bracket.
         report = self.reconciler.reconcile(local, self._apply_reconcile_corrections)
+        # Broker okunamadiysa SON BILINEN degerler kalir (kesinti sirasinda gevsetme yok).
+        if report.unrealized_by_deal is not None:
+            self._unrealized_by_deal = report.unrealized_by_deal
         if not report.is_clean:
             REGISTRY.increment("reconcile_mismatches", len(report.discrepancies))
             log.critical(report.summary())
@@ -1715,7 +1862,11 @@ def main(argv: list[str] | None = None) -> int:
                     config.leverage.max_leverage, config.risk.risk_per_trade_pct * 100)
         log.warning("=" * 60)
 
-    orchestrator = Orchestrator(config, control_state_path=default_state_path())
+    orchestrator = Orchestrator(
+        config,
+        control_state_path=default_state_path(),
+        risk_state_path=default_risk_state_path(),
+    )
 
     # Mock brokerda evren piyasalarini kur (anahtarsiz test icin).
     if isinstance(orchestrator.broker, MockBroker):

@@ -164,6 +164,8 @@ class PaperEngine:
         position_store=None,  # noqa: ANN001 — PositionStore | None
         trade_store=None,  # noqa: ANN001 — TradeStore | None
         on_trade_closed=None,  # noqa: ANN001 — Callable[[PaperPosition, TradeRecord], None]
+        pnl_to_account: Callable[[float, PaperPosition], float] | None = None,
+        on_state_change: Callable[[], None] | None = None,
     ) -> None:
         self.config = config
         self.broker = broker
@@ -190,6 +192,12 @@ class PaperEngine:
         # uretir ve her birini siniflandirmak hem yavas hem anlamsiz
         # olurdu (siniflandirma CANLI yurutme verisini okur).
         self.on_trade_closed = on_trade_closed
+        # PARA BIRIMI: TradeRecord.pnl_usd ENSTRUMAN biriminde (USD) tutulur;
+        # ozkaynak/sayaclar HESAP biriminde (CHF). Donusturucu enjekte edilir;
+        # None = ozdeslik (backtest/mock: tek para birimi).
+        self.pnl_to_account = pnl_to_account
+        # Risk durumu kaliciligi icin kanca (acilis/kapanis/sahiplenme sonrasi).
+        self.on_state_change = on_state_change
         # Brokerda zaten kapanmis pozisyonun gerceklesen cikis fiyati cozucusu
         # (position -> (fiyat, kaynak)); orkestrator enjekte eder.
         self.exit_price_resolver = None
@@ -276,6 +284,7 @@ class PaperEngine:
         self.state.roll_counters(now_utc())
         self.state.trades_this_week += 1
         self._persist(position, epic)
+        self._state_changed()
 
         # Bolum 13.4: gerceklesen slipaj HER (fiyati olculmus) dolumda olculur.
         if price_measured:
@@ -309,6 +318,7 @@ class PaperEngine:
         estimated_cost: float = 0.0,
         spread_cost: float = 0.0,
         entry_ts: datetime | None = None,
+        count_trade: bool = True,
     ) -> None:
         """Brokerde olusmus ama yerelde olmayan pozisyonu SAHIPLENIR.
 
@@ -367,8 +377,12 @@ class PaperEngine:
             chf_rate_open=self._chf_rate(position_ts.date()),
         )
         self.state.roll_counters(now_utc())
-        self.state.trades_this_week += 1
+        # `count_trade=False`: acilista kurtarilan pozisyon, geri yuklenen
+        # haftalik sayaca ZATEN dahildir — ikinci kez sayilmaz.
+        if count_trade:
+            self.state.trades_this_week += 1
         self._persist(self.state.positions[signal.ticker], getattr(broker_position, "epic", None))
+        self._state_changed()
         log.info(
             "%s pozisyonu sahiplenildi: %.4f @ %.2f (deal %s)",
             signal.ticker, broker_position.size, broker_position.entry_price,
@@ -446,10 +460,11 @@ class PaperEngine:
 
         record = self._record(position, exit_price, reason)
         self.state.closed.append(record)
-        self.state.equity += record.pnl_usd
+        pnl_account = self._to_account(record.pnl_usd, position)
+        self.state.equity += pnl_account
         self.state.roll_counters(now_utc())
-        self.state.realized_pnl_today += record.pnl_usd
-        self.state.realized_pnl_week += record.pnl_usd
+        self.state.realized_pnl_today += pnl_account
+        self.state.realized_pnl_week += pnl_account
         self.state.peak_equity = max(self.state.peak_equity, self.state.equity)
         self.state.equity_curve.append(self.state.equity)
 
@@ -487,7 +502,26 @@ class PaperEngine:
         del self.state.positions[ticker]
         if self.positions_store is not None:
             self.positions_store.mark_closed(ticker, position.broker_deal_id)
+        self._state_changed()
         return record
+
+    def _to_account(self, pnl: float, position: PaperPosition) -> float:
+        if self.pnl_to_account is None:
+            return pnl
+        try:
+            return float(self.pnl_to_account(pnl, position))
+        except Exception:  # noqa: BLE001 — cevrilemezse ozdeslik (olculmemis kur uydurulmaz)
+            log.exception("%s PnL hesap birimine cevrilemedi — ozdeslik kullanildi",
+                          position.signal.ticker)
+            return pnl
+
+    def _state_changed(self) -> None:
+        if self.on_state_change is None:
+            return
+        try:
+            self.on_state_change()
+        except Exception:  # noqa: BLE001 — kalicilik hatasi islemi bozmaz
+            log.exception("risk durumu kaydedilemedi")
 
     def mark_to_market(self, prices: dict[str, float]) -> float:
         """Acik pozisyonlari guncel fiyatla degerle; ozkaynak egrisini isle."""

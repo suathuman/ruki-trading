@@ -33,6 +33,14 @@ Commit messages in the history are written in Turkish; entries below are summari
   python-dotenv 1.2.2, streamlit 1.66.1, pillow 13.0.0. The audit job in CI is now blocking.
 
 ### Fixed
+- Realized PnL is converted from the instrument currency into the account currency before it
+  updates equity and the daily/weekly loss counters (USD PnL was added 1:1 to CHF equity).
+- Risk state (equity, peak, daily/weekly PnL, weekly trade count) persists in
+  `data/risk_state.json`, so the drawdown full stop and loss limits see losses across restarts.
+  After a drawdown kill, `scripts/control.py --reset "note" --rebase-peak` re-bases the peak once,
+  with a critical alert; a plain `--reset` keeps the peak.
+- Open positions' unrealized losses (broker-reported, per deal, losses only) now lower the equity
+  the risk gates and sizing see; they can never raise it.
 - The kill switch now survives crashes and restarts: its state is persisted to
   `data/control_state.json` (atomic writes; an unreadable file counts as engaged) and only
   `scripts/control.py --reset "note"` re-opens it. A restored kill switch makes no broker calls

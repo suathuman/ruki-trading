@@ -142,3 +142,9 @@ def db_session(db_engine):
 def isolated_control_state(tmp_path, monkeypatch):
     """Testler GERCEK kontrol durum dosyasini (data/control_state.json) okumasin/yazmasin."""
     monkeypatch.setenv("RUKI_CONTROL_STATE", str(tmp_path / "control_state.json"))
+
+
+@pytest.fixture(autouse=True)
+def isolated_risk_state(tmp_path, monkeypatch):
+    """Testler GERCEK risk durum dosyasini (data/risk_state.json) okumasin/yazmasin."""
+    monkeypatch.setenv("RUKI_RISK_STATE", str(tmp_path / "risk_state.json"))

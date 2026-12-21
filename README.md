@@ -16,7 +16,7 @@ Projektseite: https://suathuman.ch/projekte/ruki/ · Türkische Dokumentation: [
 2. Was das System selbst lernt oder vorschlägt, geht nie direkt in Betrieb: zuerst Backtest, dann statistische Schwelle, dann Schattenbetrieb.
 3. Derselbe `evaluate()`-Code läuft im Backtest, im Testbetrieb und im echten Betrieb.
 
-Dazu ein Not-Aus, der einen Absturz übersteht: Der Kill-Switch-Zustand liegt in einer Datei, der Bot liest sie bei jedem Durchlauf, und nur `scripts/control.py --reset "Notiz"` schaltet ihn wieder frei. Eine unlesbare Datei zählt als ausgelöst.
+Dazu ein Not-Aus, der einen Absturz übersteht: Der Kill-Switch-Zustand liegt in einer Datei, der Bot liest sie bei jedem Durchlauf, und nur `scripts/control.py --reset "Notiz"` schaltet ihn wieder frei. Eine unlesbare Datei zählt als ausgelöst. Ebenso überstehen Eigenkapital, Höchststand und Tages-/Wochenverluste einen Neustart, Gewinne und Verluste werden in die Kontowährung umgerechnet, und offene Verluste senken das Eigenkapital, das die Risikoprüfung sieht.
 
 ## Welche Strategie handeln darf, entscheidet die Messung
 
@@ -33,7 +33,7 @@ Auf dieser Seite stehen bewusst keine Renditezahlen. Was im Demobetrieb verdient
 
 ## Qualitätssicherung
 
-- **1118 Tests** (pytest), ohne Netzwerk, Datenbank oder Broker-Zugang lauffähig. Testabdeckung 72 % (Orchestrator 98 %), in der CI mit einer Untergrenze von 70 % erzwungen.
+- **1149 Tests** (pytest), ohne Netzwerk, Datenbank oder Broker-Zugang lauffähig. Testabdeckung 72 % (Orchestrator 98 %), in der CI mit einer Untergrenze von 70 % erzwungen.
 - **CI bei jedem Push:** Lint (ruff), Typprüfung (mypy für `core`, `risk`, `execution`), Tests mit Abdeckungsgrenze und eine Sicherheitsprüfung der Abhängigkeiten (pip-audit). Alle Schritte blockieren.
 - **Fehler im Live-Pfad werden zuerst mit einem fehlschlagenden Test belegt** und erst dann behoben; jede Korrektur wird unabhängig gegengelesen. Beispiele aus dem [CHANGELOG](CHANGELOG.md): eine Order mit unklarem Ergebnis (Timeout, HTTP 5xx) wird nicht erneut gesendet, sondern als offen markiert, damit keine Position doppelt entsteht; ein vom Broker abgelehnter Schließauftrag wird nicht mehr als geschlossen verbucht.
 - Zugangsdaten liegen nur in `.env` (nie im Repository); Laufzeitdaten des Demokontos werden nicht veröffentlicht. Siehe [SECURITY.md](SECURITY.md).
@@ -42,7 +42,7 @@ Auf dieser Seite stehen bewusst keine Renditezahlen. Was im Demobetrieb verdient
 
 - `src/` Datenanbindung, Signale, Strategien, Risikomodul, Orchestrator
 - `scripts/` Daten laden, Backtests, Ereignisstudien (`run_event_study.py`, `run_pead_study.py`), Messung gegen Placebo (`measure_edge.py`)
-- `tests/` 1043 Testfunktionen in 74 Dateien, darunter ein Test gegen Blick in die Zukunft
+- `tests/` 1071 Testfunktionen in 75 Dateien, darunter ein Test gegen Blick in die Zukunft
 - `config/` Grundkonfiguration und Umgebungen (`demo`, `paper`, `live`)
 
 Technik: Python 3.12, PostgreSQL, Redis, Docker.

@@ -16,6 +16,9 @@ KOMUTLAR:
     --resume        duraklatmayi kaldir
     --killswitch    kill switch: yeni emir yok + acik emirler iptal
     --reset "NOT"   kill switch'i ELLE kapat (not zorunlu: ne duzeltildi?)
+    --reset "NOT" --rebase-peak
+                    reset + tepe ozkaynagi MEVCUT ozkaynaga cek (denetli, tek sefer).
+                    Yalniz --reset ile birlikte gecerli.
     --flatten       TUM POZISYONLARI KAPAT (piyasa emriyle)
 
 PAUSE ile KILLSWITCH farki (Bolum 11.7):
@@ -23,6 +26,12 @@ PAUSE ile KILLSWITCH farki (Bolum 11.7):
                  gore yonetilmeye devam eder. Geri alinabilir.
     killswitch : yeni emir yok, bekleyen emirler iptal, kaldiracli
                  pozisyonlar kapatilir. Elle acilmayi gerektirir.
+
+DRAWDOWN KILL'DEN CIKIS: duz --reset tepeyi KORUR; drawdown hala limitin
+ustundeyse bot bir sonraki tick'te yeniden tetikler. Cikis icin
+`--reset "NOT" --rebase-peak` gerekir: bot tepeyi o anki DEFTER ozkaynagina
+indirir, risk durumuna yazar ve kritik alarm uretir (eski/yeni tepe + not).
+Istek en fazla BIR KEZ uygulanir.
 
 ETKI YOLU: --killswitch / --pause / --resume / --reset, kontrol durum
 dosyasina (data/control_state.json, RUKI_CONTROL_STATE ile degisir) yazar.
@@ -103,12 +112,17 @@ def main(argv: list[str] | None = None) -> int:
                        help="kill switch'i elle kapat; NOT zorunlu (ne duzeltildi?)")
     group.add_argument("--flatten", action="store_true",
                        help="TUM pozisyonlari piyasa emriyle kapat")
+    parser.add_argument("--rebase-peak", action="store_true",
+                        help="--reset ile: tepe ozkaynagi mevcut ozkaynaga cek (drawdown kill'den cikis)")
     parser.add_argument("--yes", action="store_true",
                         help="onay sorma (otomasyon icin)")
     args = parser.parse_args(argv)
 
     if args.reset is not None and not args.reset.strip():
         parser.error("--reset icin bos olmayan bir not gerekli: ne duzeltildi?")
+
+    if args.rebase_peak and args.reset is None:
+        parser.error("--rebase-peak yalniz --reset \"NOT\" ile birlikte kullanilabilir")
 
     from src.utils.timeutils import now_utc
 
@@ -168,13 +182,19 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.reset is not None:
-        _write_request(path, engaged=False, reset={
-            "note": args.reset.strip(),
-            "at": now_utc().isoformat(),
-        })
+        stamp = now_utc().isoformat()
+        changes: dict = {"engaged": False, "reset": {"note": args.reset.strip(), "at": stamp}}
+        if args.rebase_peak:
+            changes["rebase_request"] = {"note": args.reset.strip(), "at": stamp}
+        _write_request(path, **changes)
         alerts.warning(f"KILL SWITCH elle kapatildi: {args.reset.strip()}",
                        source="control")
         print("  Reset istegi durum dosyasina yazildi.")
+        if args.rebase_peak:
+            print("  TEPE REBASE istendi: bot tepeyi mevcut defter ozkaynagina ceker (bir kez).")
+        else:
+            print("  Tepe KORUNUR: drawdown hala limit ustundeyse bot yeniden tetikler;")
+            print('  o durumda --reset "NOT" --rebase-peak kullanin.')
         print("  Calisan bot bir sonraki tick'te uygular; kapaliysa temiz acilir.")
         return 0
 

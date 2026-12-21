@@ -1347,9 +1347,10 @@ class TestBrokerAndStreamConstruction:
 class _FakeOrch:
     instances: list = []  # noqa: RUF012
 
-    def __init__(self, config, control_state_path=None):  # noqa: ANN001
+    def __init__(self, config, control_state_path=None, risk_state_path=None):  # noqa: ANN001
         self.config = config
         self.control_state_path = control_state_path
+        self.risk_state_path = risk_state_path
         self.broker = MockBroker(equity=1000.0)
         self.universe = SimpleNamespace(tickers=[f"T{i}" for i in range(100)])
         self.run_args = None

@@ -77,6 +77,9 @@ class ReconcileReport:
     corrected: list[str] = field(default_factory=list)
     kill_switch_triggered: bool = False
     error: str | None = None
+    unrealized_by_deal: dict[str, float] | None = None
+    """deal_id -> brokerin bildirdigi acik PnL (hesap birimi). None = broker
+    okunamadi (bilinmiyor); {} = okundu, bildirilen yok."""
 
     @property
     def is_clean(self) -> bool:
@@ -133,6 +136,11 @@ class Reconciler:
             broker_positions=len(broker_positions),
             local_positions=len(local_positions),
         )
+        report.unrealized_by_deal = {
+            p.broker_deal_id: float(u)
+            for p in broker_positions
+            if (u := getattr(p, "unrealized_pnl", None)) is not None
+        }
 
         if not discrepancies:
             # --- KENDILIGINDEN DUZELEN UYUSMAZLIK, KENDILIGINDEN ACILIR ---

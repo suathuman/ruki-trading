@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime
 
 from src.monitoring.metrics import REGISTRY
@@ -34,9 +35,24 @@ class ReportingMixin:
         }
 
     def _portfolio_state(self, now: datetime) -> PortfolioState:
-        return self.paper.state.to_portfolio_state(
+        state = self.paper.state.to_portfolio_state(
             self.config, now, margin_rate_for=self.instruments.margin_rate_for
         )
+        self._persist_if_counter_keys_rolled()
+        # ACIK ZARAR KAPILARDA GORUNUR (yalniz sikilastirir): defter ozkaynagina
+        # brokerin bildirdigi gerceklesmemis zarar eklenir; kar ASLA eklenmez
+        # ve tepe degismez. Bilinmeyen/None/NaN -> 0.
+        # YALNIZ HALA YERELDE TUTULAN pozisyonlarin girdileri sayilir: kapanan
+        # pozisyonun zarari deftere yazildi, cache bayatken tekrar sayilmaz.
+        cache = getattr(self, "_unrealized_by_deal", None) or {}
+        unrealized = 0.0
+        for p in self.paper.state.positions.values():
+            u = cache.get(p.broker_deal_id) if p.broker_deal_id else None
+            if u is not None and u == u and u < 0:
+                unrealized += u
+        if unrealized < 0:
+            state = replace(state, equity=state.equity + unrealized)
+        return state
 
     def _position_dicts(self) -> list[dict]:
         out = []
