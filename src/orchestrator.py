@@ -648,48 +648,100 @@ class Orchestrator(ReportingMixin, HelpersMixin, ReconciliationMixin, ExitsMixin
             self._consecutive_errors = 0
 
     def _sync_control_state(self) -> None:
+        # Okunamayan dosya / senkron istisnasi TASFIYE ETMEZ: yalniz yeni giris
+        # bloklanir (KillSwitch fail-safe blok). Tasfiye yalniz dosyada acik ve
+        # gecerli `engaged: true` varsa (KillSwitch.sync icinde) calisir.
         try:
             self.kill.sync()
-        except Exception:  # noqa: BLE001
-            log.exception("kontrol durumu senkronu basarisiz — guvenli taraf: kill switch")
+        except Exception as exc:  # noqa: BLE001
+            log.exception("kontrol durumu senkronu basarisiz — guvenli taraf: yeni giris bloklu")
             with contextlib.suppress(Exception):
-                self.kill.on_exception(RuntimeError("kontrol durumu senkronu basarisiz"))
-            return
+                self.kill.fail_safe_block(f"kontrol durumu senkronu basarisiz: {exc!r}")
+        self._notify_fail_safe_once()
         try:
             self._apply_rebase_request()
         except Exception:  # noqa: BLE001 — rebase hatasi tick'i dusurmez; tepe KORUNUR
             log.exception("tepe rebase istegi uygulanamadi")
 
+    def _notify_fail_safe_once(self) -> None:
+        """Fail-safe blok icin operatore BIR KEZ kritik bildirim (her tick degil)."""
+        reason = getattr(self.kill, "fail_safe_reason", None)
+        if reason is None:
+            self._fail_safe_notified = False
+            return
+        if getattr(self, "_fail_safe_notified", False):
+            return
+        self._fail_safe_notified = True
+        with contextlib.suppress(Exception):
+            self.notifier.critical(
+                f"Kontrol durum dosyasi okunamiyor ({reason}). YENI GIRIS BLOKLU; kill "
+                "switch tetiklenmedi, pozisyonlar tasfiye EDILMEDI. Dosyayi duzelt "
+                "(ya da sil); okunabilir olunca blok kendiliginden kalkar.",
+                source="control",
+            )
+
     def _apply_rebase_request(self) -> None:
         """`control.py --reset NOT --rebase-peak`: tepe := mevcut defter ozkaynagi.
 
-        Yalniz kill switch ACIKKEN (reset uygulandiktan sonra) ve istek en son
-        uygulanan rebase'den YENIYSE; en fazla bir kez (zaman damgasi risk
-        durumuna yazilir).
+        Kurallar:
+          - istek, son devreye giristen (KillSwitch.last_engaged_at) YENI olmali;
+            degilse REDDEDILIR ve dosyadan tuketilir (bayat istek sonradan
+            uygulanamaz) — kill switch devredeyken de.
+          - uygulama yalniz kill switch ACIKKEN degil (reset sonrasi) olur.
+          - uygulanan ya da reddedilen istek dosyadan TUKETILIR (yalniz
+            `rebase_request`/`rebase_last` anahtarlari; operator alanlarina
+            dokunulmaz) ve `rebase_last` olarak kaydedilir; zaman damgasi ayrica
+            risk durumuna yazilir (iki bagimsiz tekrar korumasi: risk_state.json
+            kaybolsa da tuketilmis istek geri gelmez).
         """
         path = getattr(self.kill, "_state_path", None)
-        if path is None or self.kill.is_engaged:
+        if path is None:
             return
-        from src.risk.killswitch import ControlStateError, _parse_dt, load_state
+        from src.risk.killswitch import (
+            ControlStateError,
+            _parse_dt,
+            consume_rebase_request,
+            load_state,
+        )
 
         try:
-            req = load_state(path).get("rebase_request")
+            data = load_state(path)
         except ControlStateError:
             return
-        if not isinstance(req, dict) or not str(req.get("note", "")).strip():
+        req = data.get("rebase_request")
+        if not isinstance(req, dict):
             return
-        at = _parse_dt(req.get("at"))
-        if at is None:
+        raw_at = req.get("at")
+        note = str(req.get("note", "")).strip()
+        at = _parse_dt(raw_at)
+        if at is None or not isinstance(raw_at, str) or not note:
             return
-        last = _parse_dt(self._last_rebase_at) if self._last_rebase_at else None
-        if last is not None and at <= last:
+        last_applied = _parse_dt(self._last_rebase_at) if self._last_rebase_at else None
+        rl = data.get("rebase_last")
+        file_last = _parse_dt(rl.get("at")) if isinstance(rl, dict) else None
+        engaged_at = self.kill.last_engaged_at
+        stale = (
+            (last_applied is not None and at <= last_applied)
+            or (file_last is not None and at <= file_last)
+            or (engaged_at is not None and at <= engaged_at)
+        )
+        if stale:
+            consume_rebase_request(path, raw_at, "refused", note)
+            log.warning("bayat tepe rebase istegi REDDEDILDI ve tuketildi: %s (%s)", raw_at, note)
+            self.notifier.critical(
+                f"Bayat tepe rebase istegi REDDEDILDI (istek {raw_at}, son devreye girme "
+                f"{engaged_at}). Not: {note}. Tepe degismedi.",
+                source="risk_state",
+            )
             return
+        if self.kill.is_engaged:
+            return  # yeni istek, reset uygulanana kadar bekler
         st = self.paper.state
         old, new = st.peak_equity, st.equity
         st.peak_equity = new
-        self._last_rebase_at = str(req["at"])
+        self._last_rebase_at = raw_at
         self._persist_risk_state()
-        note = str(req["note"]).strip()
+        consume_rebase_request(path, raw_at, "applied", note)
         log.warning("tepe ozkaynak REBASE edildi: %.2f -> %.2f (%s)", old, new, note)
         self.notifier.critical(
             f"Tepe ozkaynak elle rebase edildi: {old:.2f} -> {new:.2f}. Not: {note}",

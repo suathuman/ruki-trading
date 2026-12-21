@@ -7,6 +7,7 @@ Commit messages in the history are written in Turkish; entries below are summari
 ## [Unreleased]
 
 ### Added
+- Restart rehearsal test: demo config, both state files, kill → restart → reset/rebase → restart.
 - Explicit all-rights-reserved `LICENSE` with a trading-risk disclaimer.
 - Startup warning listing drawdown-ladder rungs that can never apply because the
   `risk.max_drawdown_pct` full stop triggers first (demo: rungs 0.45 and 0.60).
@@ -33,6 +34,9 @@ Commit messages in the history are written in Turkish; entries below are summari
   python-dotenv 1.2.2, streamlit 1.66.1, pillow 13.0.0. The audit job in CI is now blocking.
 
 ### Fixed
+- An unreadable or corrupt control-state file now only blocks new entries (one critical alert,
+  file left untouched) instead of liquidating all positions; only an explicit `engaged: true`
+  request liquidates. Peak-rebase requests are consumed once; a plain `--reset` clears them.
 - Realized PnL is converted from the instrument currency into the account currency before it
   updates equity and the daily/weekly loss counters (USD PnL was added 1:1 to CHF equity).
 - Risk state (equity, peak, daily/weekly PnL, weekly trade count) persists in

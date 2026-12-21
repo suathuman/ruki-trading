@@ -23,7 +23,13 @@ KALICILIK (kontrol durum dosyasi):
     - trigger: devrede=true + olay, geri cagrimdan ONCE yazilir.
     - yeniden baslatma: devredeyse durum geri yuklenir; geri cagrim
       CAGRILMAZ (acilista otomatik broker eylemi yok), kritik log.
-    - bozuk/okunamayan dosya = DEVREDE (guvenli taraf). Dosya yoksa = degil.
+    - bozuk/okunamayan dosya = YALNIZ YENI GIRIS BLOGU ("fail-safe blok"):
+      kill switch DEVREYE GIRMEZ, geri cagrim (emir iptali + pozisyon
+      tasfiyesi) CALISMAZ, dosya yeniden YAZILMAZ. Elle JSON duzenlerken
+      yazim hatasi ya da tek seferlik okuma hatasi defteri tasfiye etmemeli.
+      Dosya yeniden okunabilir olunca blok kendiliginden kalkar (gercek bir
+      kill degildi). Tasfiye yalniz dosyada ACIK ve GECERLI `engaged: true`
+      varsa calisir. Dosya yoksa = temiz.
     - sync(): her tick'te dosyayi okur. scripts/control.py --killswitch
       dosyaya yazar; calisan bot sync ile bunu MANUEL tetikleme olarak
       uygular (emir iptali + pozisyon kapatma). Bir dosyanin devreyi
@@ -40,6 +46,8 @@ import contextlib
 import json
 import logging
 import os
+import shutil
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -131,6 +139,34 @@ def write_state(path: Path, data: dict) -> None:
             tmp.unlink()
 
 
+def consume_rebase_request(
+    path: Path | str, handled_at: str, outcome: str, note: str = ""
+) -> bool:
+    """Islenen (uygulanan/reddedilen) tepe rebase istegini dosyadan TUKETIR.
+
+    Yalniz `rebase_request` ve `rebase_last` anahtarlarina dokunur (diger her
+    alan operatorundur); once dosya YENIDEN okunur ve istek hala ayni `at`'a
+    sahipse silinir — araya giren yeni bir istek ezilmez. Okunamayan dosyaya
+    yazilmaz. Doner: tuketildi mi.
+    """
+    try:
+        data = load_state(Path(path))
+    except ControlStateError:
+        return False
+    req = data.get("rebase_request")
+    if not isinstance(req, dict) or req.get("at") != handled_at:
+        return False
+    data.pop("rebase_request", None)
+    data["rebase_last"] = {
+        "at": handled_at,
+        "outcome": outcome,
+        "note": note,
+        "handled_at": now_utc().isoformat(),
+    }
+    write_state(Path(path), data)
+    return True
+
+
 def _parse_dt(value: object) -> datetime | None:
     if not isinstance(value, str):
         return None
@@ -184,6 +220,11 @@ class KillSwitch:
         self._event: KillEvent | None = None
         self._paused = False  # reconciler'in OTOMATIK duraklatmasi (bellekte)
         self._operator_paused = False  # operator duraklatmasi (dosyada kalici)
+        # Dosya okunamadi / senkron patladi: yalniz yeni giris bloklanir. Kill
+        # switch'ten AYRI bayrak: "engaged" yalniz gercek bir kill'i (tasfiye
+        # yolunu) temsil eder; reset notu gerektirmez, okunabilirlik donunce kalkar.
+        self._fail_safe_reason: str | None = None
+        self._last_engaged_at: datetime | None = None
         self._on_trigger = on_trigger
         self._history: list[KillEvent] = []
         self._state_path = Path(state_path) if state_path is not None else None
@@ -197,20 +238,15 @@ class KillSwitch:
         try:
             data = load_state(self._state_path)  # type: ignore[arg-type]
         except ControlStateError as exc:
-            self._engaged = True
-            self._event = KillEvent(
-                TriggerSource.AUTOMATIC,
-                KillReason.UNCAUGHT_EXCEPTION,
-                f"kontrol durum dosyasi bozuk/okunamadi ({exc}) — guvenli taraf: devrede",
-                now_utc(),
-                {"path": str(self._state_path)},
-            )
-            log.critical("KILL SWITCH DEVREDE (acilista): %s", self._event)
+            self.fail_safe_block(f"kontrol durum dosyasi bozuk/okunamadi ({exc})")
             return
         self._operator_paused = bool(data.get("operator_paused", False))
+        self._last_engaged_at = _parse_dt(data.get("last_engaged_at"))
         if data.get("engaged"):
             self._engaged = True
             self._event = _event_from_dict(data.get("event"))
+            if self._last_engaged_at is None or self._event.at > self._last_engaged_at:
+                self._last_engaged_at = self._event.at
             log.critical(
                 "KILL SWITCH ONCEKI OTURUMDAN DEVREDE (acilista geri yuklendi): %s", self._event
             )
@@ -223,7 +259,10 @@ class KillSwitch:
             try:
                 data = load_state(self._state_path)
             except ControlStateError:
-                data = {}  # bozuk dosya uzerine temiz yazilir
+                # Gercek bir kill durumunu diske yazmak zorundayiz; ama bozuk
+                # icerigi (operatorun yarim duzenlemesi) KAYBETMEYIZ: kopyala.
+                self._backup_corrupt()
+                data = {}
             data["engaged"] = self._engaged
             # `operator_paused` YAZILMAZ: o alanin tek sahibi operatordur
             # (scripts/control.py). Bot kendi olayini kaydederken bellekteki
@@ -234,11 +273,46 @@ class KillSwitch:
         except Exception:  # noqa: BLE001
             log.exception("kontrol durum dosyasi yazilamadi: %s", self._state_path)
 
+    def _backup_corrupt(self) -> None:
+        path = self._state_path
+        if path is None or not path.exists():
+            return
+        try:
+            bak = path.with_name(f"{path.name}.corrupt-{time.time_ns()}")
+            shutil.copy2(path, bak)
+            log.critical("bozuk kontrol dosyasi uzerine yazilmadan once kopyalandi: %s", bak)
+        except OSError:
+            log.exception("bozuk kontrol dosyasi kopyalanamadi")
+
+    # ---- fail-safe blok (okunamayan dosya) ----
+
+    @property
+    def fail_safe_reason(self) -> str | None:
+        """Dosya okunamadigi icin yeni giris bloklandiysa sebep; yoksa None."""
+        return self._fail_safe_reason
+
+    @property
+    def last_engaged_at(self) -> datetime | None:
+        """Son devreye girme zamani (reset'ten SONRA da korunur)."""
+        return self._last_engaged_at
+
+    def fail_safe_block(self, reason: str) -> None:
+        """Yalniz yeni girisi bloklar. Kill switch'i/geri cagrimi TETIKLEMEZ."""
+        if self._fail_safe_reason is None:
+            log.critical("KONTROL DOSYASI GUVENLI TARAF: yeni giris bloklu, tasfiye YOK: %s", reason)
+        self._fail_safe_reason = reason
+
+    def _clear_fail_safe(self) -> None:
+        if self._fail_safe_reason is not None:
+            log.warning("kontrol dosyasi yeniden okunabilir — fail-safe blok kalkti")
+            self._fail_safe_reason = None
+
     def sync(self) -> None:
         """Dosyayi okur ve calisan sisteme uygular (her tick'te cagrilir).
 
         - dosya devrede diyor, bellek degil  -> MANUEL tetikleme (geri cagrim calisir)
-        - dosya bozuk/okunamaz               -> devrede say (bellek degilse tetikle)
+        - dosya bozuk/okunamaz               -> YALNIZ yeni giris blogu (tasfiye YOK,
+          dosya yazilmaz); tekrar okunabilir olunca blok kalkar
         - bellek devrede, dosya degil        -> ACMA, dosya yeniden devrede yazilir;
           tek istisna: dosyada devreye giristen YENI tarihli, bos olmayan reset notu
         - operator duraklatma bayragi dosyadan uygulanir
@@ -248,15 +322,9 @@ class KillSwitch:
         try:
             data = load_state(self._state_path)
         except ControlStateError as exc:
-            log.critical("kontrol durum dosyasi bozuk — devrede sayiliyor: %s", exc)
-            if not self._engaged:
-                self.trigger(
-                    TriggerSource.AUTOMATIC,
-                    KillReason.UNCAUGHT_EXCEPTION,
-                    f"kontrol durum dosyasi bozuk/okunamadi ({exc})",
-                    {"path": str(self._state_path)},
-                )
+            self.fail_safe_block(f"kontrol durum dosyasi bozuk/okunamadi ({exc})")
             return
+        self._clear_fail_safe()
 
         if data.get("engaged"):
             if not self._engaged:
@@ -295,11 +363,11 @@ class KillSwitch:
 
     @property
     def is_paused(self) -> bool:
-        return self._paused or self._operator_paused
+        return self._paused or self._operator_paused or self._fail_safe_reason is not None
 
     @property
     def blocks_new_positions(self) -> bool:
-        return self._engaged or self._paused or self._operator_paused
+        return self._engaged or self.is_paused
 
     @property
     def event(self) -> KillEvent | None:
@@ -327,9 +395,10 @@ class KillSwitch:
 
         self._engaged = True
         self._event = event
+        self._last_engaged_at = event.at
         log.critical("KILL SWITCH DEVREDE: %s", event)
         # Diske, geri cagrimdan ONCE: cagrim sirasinda cokulse bile durum kalir.
-        self._persist(reset=None)
+        self._persist(reset=None, last_engaged_at=event.at.isoformat())
         if self._on_trigger:
             try:
                 self._on_trigger(event)

@@ -969,12 +969,17 @@ python scripts/control.py --flatten                  # tüm pozisyonları piyasa
 
 Kill switch **kendiliğinden geri dönmez**: çökme veya yeniden başlatmadan sonra da
 devrede kalır; yalnızca operatör notlu `--reset` açar. Durum dosyası okunamazsa
-devrede sayılır.
+(bozuk JSON, geçersiz alan, okuma hatası) kill switch **tetiklenmez ve pozisyonlar
+tasfiye edilmez**: yalnızca yeni giriş bloklanır, bir kez kritik alarm verilir, dosyaya
+dokunulmaz. Dosya yeniden okunabilir olunca blok kendiliğinden kalkar. Tasfiye yalnızca
+dosyada açık ve geçerli `"engaged": true` varsa çalışır.
 
 Öz kaynak, tepe ve günlük/haftalık zarar sayaçları `data/risk_state.json` dosyasında
 kalıcıdır (yeniden başlatma drawdown/zarar limitlerini sıfırlamaz). Drawdown kill'den
 sonra düz `--reset` tepeyi korur ve drawdown hâlâ limit üstündeyse bot yeniden tetikler;
-çıkış için `--rebase-peak` gerekir.
+çıkış için `--rebase-peak` gerekir. Rebase isteği işlenince (uygulanınca ya da bayat
+olduğu için reddedilince) dosyadan silinir ve `rebase_last` olarak kaydedilir; son
+devreye girişten eski istek asla uygulanmaz, düz `--reset` bekleyen isteği temizler.
 
 ---
 

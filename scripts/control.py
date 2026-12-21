@@ -31,7 +31,8 @@ DRAWDOWN KILL'DEN CIKIS: duz --reset tepeyi KORUR; drawdown hala limitin
 ustundeyse bot bir sonraki tick'te yeniden tetikler. Cikis icin
 `--reset "NOT" --rebase-peak` gerekir: bot tepeyi o anki DEFTER ozkaynagina
 indirir, risk durumuna yazar ve kritik alarm uretir (eski/yeni tepe + not).
-Istek en fazla BIR KEZ uygulanir.
+Istek en fazla BIR KEZ uygulanir (islenince dosyadan silinir); duz --reset
+bekleyen istegi temizler.
 
 ETKI YOLU: --killswitch / --pause / --resume / --reset, kontrol durum
 dosyasina (data/control_state.json, RUKI_CONTROL_STATE ile degisir) yazar.
@@ -91,10 +92,12 @@ def _load_for_update(path: Path) -> dict:
         return {}
 
 
-def _write_request(path: Path, **changes: object) -> None:
+def _write_request(path: Path, *, remove: tuple[str, ...] = (), **changes: object) -> None:
     from src.risk.killswitch import write_state
 
     data = _load_for_update(path)
+    for key in remove:
+        data.pop(key, None)
     data.update(changes)
     write_state(path, data)
 
@@ -186,7 +189,9 @@ def main(argv: list[str] | None = None) -> int:
         changes: dict = {"engaged": False, "reset": {"note": args.reset.strip(), "at": stamp}}
         if args.rebase_peak:
             changes["rebase_request"] = {"note": args.reset.strip(), "at": stamp}
-        _write_request(path, **changes)
+        # Duz --reset, bekleyen (bayat) bir rebase istegini TEMIZLER: aksi halde
+        # eski bir --rebase-peak, sonraki bir kill'den sonra tepeyi ezerdi.
+        _write_request(path, remove=() if args.rebase_peak else ("rebase_request",), **changes)
         alerts.warning(f"KILL SWITCH elle kapatildi: {args.reset.strip()}",
                        source="control")
         print("  Reset istegi durum dosyasina yazildi.")

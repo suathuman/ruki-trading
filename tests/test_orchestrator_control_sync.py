@@ -20,7 +20,7 @@ def test_default_has_no_persistence(config, calendar, tmp_path):  # noqa: ANN001
     assert not (tmp_path / "control_state.json").exists()
 
 
-def test_sync_failure_is_engaged_safe(config, calendar):  # noqa: ANN001
+def test_sync_failure_blocks_entries_without_kill(config, calendar):  # noqa: ANN001
     o = _orch(config, calendar)
 
     def boom():
@@ -28,7 +28,7 @@ def test_sync_failure_is_engaged_safe(config, calendar):  # noqa: ANN001
 
     o.kill.sync = boom  # type: ignore[method-assign]
     o._sync_control_state()  # tick'i dusurmez
-    assert o.kill.is_engaged
+    assert o.kill.blocks_new_positions and not o.kill.is_engaged
 
 
 def test_file_kill_closes_positions_via_on_kill(config, calendar, tmp_path):  # noqa: ANN001

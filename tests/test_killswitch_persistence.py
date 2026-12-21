@@ -78,25 +78,26 @@ def test_restart_restores_engaged_without_callback(sp):
     assert calls == []
 
 
-def test_corrupt_file_is_engaged(sp):
+def test_corrupt_file_blocks_entries_only(sp):
     sp.write_text("{not json")
     calls, cb = _recorder()
     ks = KillSwitch(on_trigger=cb, state_path=sp)
-    assert ks.is_engaged
+    assert not ks.is_engaged and ks.blocks_new_positions
     assert calls == []
 
 
 def test_non_dict_or_bad_type_is_engaged(sp):
     sp.write_text("[1]")
-    assert KillSwitch(state_path=sp).is_engaged
+    assert KillSwitch(state_path=sp).blocks_new_positions
     sp.write_text(json.dumps({"engaged": "no"}))
-    assert KillSwitch(state_path=sp).is_engaged
+    assert KillSwitch(state_path=sp).blocks_new_positions
 
 
 def test_unreadable_path_is_engaged(tmp_path):
     d = tmp_path / "dir"
     d.mkdir()  # bir dizin dosya gibi okunamaz
-    assert KillSwitch(state_path=d).is_engaged
+    ks = KillSwitch(state_path=d)
+    assert ks.blocks_new_positions and not ks.is_engaged
 
 
 def test_reset_persists_and_restart_clean(sp):
@@ -177,12 +178,12 @@ def test_sync_reset_with_blank_note_ignored(sp):
     assert ks.is_engaged
 
 
-def test_sync_corrupt_file_engages_and_runs_callback(sp):
+def test_sync_corrupt_file_blocks_without_callback(sp):
     calls, cb = _recorder()
     ks = KillSwitch(on_trigger=cb, state_path=sp)
     sp.write_text("garbage")
     ks.sync()
-    assert ks.is_engaged and len(calls) == 1
+    assert not ks.is_engaged and ks.blocks_new_positions and calls == []
 
 
 def test_sync_corrupt_file_when_engaged_stays_engaged(sp):
