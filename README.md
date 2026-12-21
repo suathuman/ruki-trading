@@ -62,3 +62,7 @@ Für Daten der US-Börsenaufsicht SEC verlangt EDGAR einen User-Agent mit Kontak
 ## Hinweis
 
 Forschungs- und Lernprojekt. Keine Anlageberatung. Entwickelt mit Unterstützung von KI-Werkzeugen, vor allem Claude Code.
+
+## Lizenz
+
+Alle Rechte vorbehalten, siehe [LICENSE](LICENSE). Der Code ist zum Lesen und als Referenz veröffentlicht; jede andere Nutzung braucht eine schriftliche Erlaubnis.
