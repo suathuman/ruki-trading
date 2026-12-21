@@ -7,6 +7,9 @@ Commit messages in the history are written in Turkish; entries below are summari
 ## [Unreleased]
 
 ### Added
+- Explicit all-rights-reserved `LICENSE` with a trading-risk disclaimer.
+- Startup warning listing drawdown-ladder rungs that can never apply because the
+  `risk.max_drawdown_pct` full stop triggers first (demo: rungs 0.45 and 0.60).
 - GitHub Actions CI (ruff, pytest with coverage gate, non-blocking mypy and pip-audit).
 - `requirements-dev.txt`, `.pre-commit-config.yaml`, `.dockerignore`.
 - `CONTRIBUTING.md`, `SECURITY.md`, this changelog.
@@ -30,6 +33,12 @@ Commit messages in the history are written in Turkish; entries below are summari
   python-dotenv 1.2.2, streamlit 1.66.1, pillow 13.0.0. The audit job in CI is now blocking.
 
 ### Fixed
+- The kill switch now survives crashes and restarts: its state is persisted to
+  `data/control_state.json` (atomic writes; an unreadable file counts as engaged) and only
+  `scripts/control.py --reset "note"` re-opens it. A restored kill switch makes no broker calls
+  at startup and names any open positions that are now unmanaged.
+- `scripts/control.py --killswitch`, `--pause` and `--resume` now reach the running bot within one
+  tick. Previously they only wrote an alert line that nothing read.
 - Live daily/weekly realized-PnL and trades-per-week counters never reset, so risk limits
   could reject every signal permanently. They now roll forward on ET trading day / ISO week,
   matching the backtest.

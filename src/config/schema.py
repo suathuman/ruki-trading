@@ -378,6 +378,23 @@ class RukiConfig(StrictModel):
     strategies: dict[str, StrategyEntry]
     monitoring: MonitoringConfig
 
+    def unreachable_drawdown_rungs(self) -> list[DrawdownRung]:
+        """`risk.max_drawdown_pct` TAM DURUSUNDAN sonra kalan merdiven basamaklari.
+
+        Bir basamak, bir onceki basamagin `dd`'sinden BUYUK drawdown'larda
+        gecerlidir. O alt sinir zaten tam durus esigine ulasmissa basamak
+        hic devreye giremez: kill switch ondan once sistemi durdurur.
+        Hata degildir (daha siki olan kazanir), ama config'i okuyan birine
+        yalan soyler — bu yuzden baslangicta uyari olarak raporlanir.
+        """
+        dead: list[DrawdownRung] = []
+        lower = 0.0
+        for rung in self.leverage.drawdown_ladder:
+            if lower >= self.risk.max_drawdown_pct:
+                dead.append(rung)
+            lower = rung.dd
+        return dead
+
     @model_validator(mode="after")
     def _aggressive_settings_are_demo_only(self) -> RukiConfig:
         """Agresif parametreler CANLI ve PAPER ortamlarinda reddedilir.

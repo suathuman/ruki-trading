@@ -22,6 +22,7 @@ gece isleri kosar. Islem yalnizca borsa acikken yapilir.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import logging
 import signal
 import sys
@@ -74,7 +75,7 @@ from src.reflect.rationale import seal_rationale
 from src.reflect.snapshot import capture_snapshot
 from src.risk.blackout import BlackoutChecker
 from src.risk.engine import RiskEngine
-from src.risk.killswitch import KillSwitch, Watchdog
+from src.risk.killswitch import KillSwitch, Watchdog, default_state_path
 from src.risk.limits import PortfolioState
 from src.risk.sizing import calculate_size
 from src.signals.aggregator import Abstention, SignalAggregator
@@ -170,6 +171,7 @@ class Orchestrator(ReportingMixin, HelpersMixin, ReconciliationMixin, ExitsMixin
         broker: Broker | None = None,
         calendar: MarketCalendar | None = None,
         strategies: list[Strategy] | None = None,
+        control_state_path: Path | str | None = None,
     ) -> None:
         self.config = config
         self.calendar = calendar or get_calendar("NYSE")
@@ -182,7 +184,17 @@ class Orchestrator(ReportingMixin, HelpersMixin, ReconciliationMixin, ExitsMixin
         self.strategy_regimes = {s.name: {r.value for r in s.active_regimes()} for s in registry.all()}
 
         # --- risk zinciri ---
-        self.kill = KillSwitch(on_trigger=self._on_kill)
+        # Kalici kontrol durumu YALNIZCA main()'den gecilir; testler None verir
+        # (gercek data/ dosyasina dokunmaz).
+        self.kill = KillSwitch(on_trigger=self._on_kill, state_path=control_state_path)
+        olu_basamaklar = config.unreachable_drawdown_rungs()
+        if olu_basamaklar:
+            log.warning(
+                "kaldirac merdiveninin %s basamaklari ulasilamaz: tam durus "
+                "risk.max_drawdown_pct=%.0f%%'de devreye girer (daha siki olan gecerli)",
+                ", ".join(f"dd {r.dd:.2f}" for r in olu_basamaklar),
+                config.risk.max_drawdown_pct * 100,
+            )
         self.risk = RiskEngine(config, BlackoutChecker(config.blackouts, self.calendar), self.kill)
         self.watchdog = Watchdog(config.monitoring.watchdog_timeout_seconds)
 
@@ -443,6 +455,9 @@ class Orchestrator(ReportingMixin, HelpersMixin, ReconciliationMixin, ExitsMixin
             f"{self.fx.account_currency if getattr(self, '_currency_known', False) else ''}".rstrip()
         )
 
+        if self.kill.is_engaged:
+            self.notifier.critical(self._restored_kill_notice())
+
         iteration = 0
         try:
             while self._running:
@@ -455,6 +470,25 @@ class Orchestrator(ReportingMixin, HelpersMixin, ReconciliationMixin, ExitsMixin
             log.info("kesinti alindi, kapatiliyor")
         finally:
             self.shutdown()
+
+    def _restored_kill_notice(self) -> str:
+        """Onceki oturumdan DEVREDE gelen kill switch icin operator bildirimi.
+
+        Devredeyken tick erken doner: takip stopu ve sure bazli cikis
+        CALISMAZ. Acik pozisyon varsa operator bunu ADIYLA gormeli —
+        onlari yalnizca brokerdaki stop/hedef korur.
+        """
+        acik = sorted(self.paper.state.positions)
+        uyari = (
+            f" ACIK POZISYON(LAR) YONETILMIYOR (yalniz brokerdaki stop/hedef korur): "
+            f"{', '.join(acik)}."
+            if acik else ""
+        )
+        return (
+            f"KILL SWITCH ONCEKI OTURUMDAN DEVREDE ({self.kill.event}). Yeni islem "
+            f"YOK, otomatik broker eylemi yapilmadi.{uyari} Brokeri kontrol edip sorun "
+            'giderilince: python scripts/control.py --reset "ne duzeltildi"'
+        )
 
     def _run_one_tick(self) -> None:
         """Bir dongu adimi — GECICI hatalara dayanikli.
@@ -520,6 +554,14 @@ class Orchestrator(ReportingMixin, HelpersMixin, ReconciliationMixin, ExitsMixin
             log.info("baglanti toparlandi (%d hatadan sonra)", self._consecutive_errors)
             self._consecutive_errors = 0
 
+    def _sync_control_state(self) -> None:
+        try:
+            self.kill.sync()
+        except Exception:  # noqa: BLE001
+            log.exception("kontrol durumu senkronu basarisiz — guvenli taraf: kill switch")
+            with contextlib.suppress(Exception):
+                self.kill.on_exception(RuntimeError("kontrol durumu senkronu basarisiz"))
+
     def _tick(self) -> None:
         """Tek bir dongu adimi."""
         self.watchdog.beat()
@@ -527,6 +569,10 @@ class Orchestrator(ReportingMixin, HelpersMixin, ReconciliationMixin, ExitsMixin
         self._write_heartbeat()
 
         now = now_utc()
+
+        # Operator komutlari (control.py) durum dosyasindan alinir. Hata
+        # tick'i dusurmez; guvenli taraf: devrede say.
+        self._sync_control_state()
 
         # 0) Kazanc takvimi gunluk tazelenir — sirketler tarih degistirir.
         self._load_event_calendar()
@@ -1669,7 +1715,7 @@ def main(argv: list[str] | None = None) -> int:
                     config.leverage.max_leverage, config.risk.risk_per_trade_pct * 100)
         log.warning("=" * 60)
 
-    orchestrator = Orchestrator(config)
+    orchestrator = Orchestrator(config, control_state_path=default_state_path())
 
     # Mock brokerda evren piyasalarini kur (anahtarsiz test icin).
     if isinstance(orchestrator.broker, MockBroker):

@@ -955,11 +955,20 @@ python scripts/emergency_flatten.py --env demo --dry-run   # önce listele
 python scripts/emergency_flatten.py --env demo --confirm   # sonra kapat
 ```
 
-Telegram: `/killswitch` (her şeyi kapatır), `/flatten` (pozisyonları kapatır),
-`/pause` (yeni pozisyon durur, mevcutlar devam).
+Çalışan bota komutlar `scripts/control.py` ile gider (durum `data/control_state.json`
+dosyasında tutulur, bot her tick'te okur):
 
-Kill switch **kendiliğinden geri dönmez** — manuel yeniden başlatma ve operatör
-notu gerektirir.
+```bash
+python scripts/control.py --pause                    # yeni pozisyon yok, mevcutlar devam
+python scripts/control.py --resume                   # duraklatmayı kaldır
+python scripts/control.py --killswitch               # yeni emir yok, emirler iptal, pozisyonlar kapanır
+python scripts/control.py --reset "ne düzeltildi"    # kill switch'i kaldır (not zorunlu)
+python scripts/control.py --flatten                  # tüm pozisyonları piyasa emriyle kapat
+```
+
+Kill switch **kendiliğinden geri dönmez**: çökme veya yeniden başlatmadan sonra da
+devrede kalır; yalnızca operatör notlu `--reset` açar. Durum dosyası okunamazsa
+devrede sayılır.
 
 ---
 

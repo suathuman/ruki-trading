@@ -136,3 +136,9 @@ def db_session(db_engine):
     session = get_session_factory()()
     yield session
     session.close()
+
+
+@pytest.fixture(autouse=True)
+def isolated_control_state(tmp_path, monkeypatch):
+    """Testler GERCEK kontrol durum dosyasini (data/control_state.json) okumasin/yazmasin."""
+    monkeypatch.setenv("RUKI_CONTROL_STATE", str(tmp_path / "control_state.json"))

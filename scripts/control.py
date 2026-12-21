@@ -15,6 +15,7 @@ KOMUTLAR:
     --pause         yeni islem alma, aciklari TUT
     --resume        duraklatmayi kaldir
     --killswitch    kill switch: yeni emir yok + acik emirler iptal
+    --reset "NOT"   kill switch'i ELLE kapat (not zorunlu: ne duzeltildi?)
     --flatten       TUM POZISYONLARI KAPAT (piyasa emriyle)
 
 PAUSE ile KILLSWITCH farki (Bolum 11.7):
@@ -22,6 +23,11 @@ PAUSE ile KILLSWITCH farki (Bolum 11.7):
                  gore yonetilmeye devam eder. Geri alinabilir.
     killswitch : yeni emir yok, bekleyen emirler iptal, kaldiracli
                  pozisyonlar kapatilir. Elle acilmayi gerektirir.
+
+ETKI YOLU: --killswitch / --pause / --resume / --reset, kontrol durum
+dosyasina (data/control_state.json, RUKI_CONTROL_STATE ile degisir) yazar.
+Calisan bot bunu HER TICK'te okur (KillSwitch.sync). Bot kapaliysa bir
+sonraki acilista okunur: devrede kalir, kendiliginden acilmaz.
 """
 
 from __future__ import annotations
@@ -60,7 +66,31 @@ def _confirm(action: str, consequence: str) -> bool:
     return True
 
 
-def main() -> int:
+def _state_path() -> Path:
+    from src.risk.killswitch import default_state_path
+
+    return default_state_path()
+
+
+def _load_for_update(path: Path) -> dict:
+    """Mevcut durumu okur; bozuksa bos baslar (--reset bozuk dosyayi onarabilsin)."""
+    from src.risk.killswitch import ControlStateError, load_state
+
+    try:
+        return load_state(path)
+    except ControlStateError:
+        return {}
+
+
+def _write_request(path: Path, **changes: object) -> None:
+    from src.risk.killswitch import write_state
+
+    data = _load_for_update(path)
+    data.update(changes)
+    write_state(path, data)
+
+
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Ruki kontrol")
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--status", action="store_true")
@@ -69,11 +99,20 @@ def main() -> int:
     group.add_argument("--resume", action="store_true")
     group.add_argument("--killswitch", action="store_true",
                        help="kill switch devreye al")
+    group.add_argument("--reset", metavar="NOT",
+                       help="kill switch'i elle kapat; NOT zorunlu (ne duzeltildi?)")
     group.add_argument("--flatten", action="store_true",
                        help="TUM pozisyonlari piyasa emriyle kapat")
     parser.add_argument("--yes", action="store_true",
                         help="onay sorma (otomasyon icin)")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
+
+    if args.reset is not None and not args.reset.strip():
+        parser.error("--reset icin bos olmayan bir not gerekli: ne duzeltildi?")
+
+    from src.utils.timeutils import now_utc
+
+    path = _state_path()
 
     from src.monitoring.alerts import AlertLog
 
@@ -85,15 +124,23 @@ def main() -> int:
         return call([sys.executable, str(Path(__file__).parent / "status.py")])
 
     if args.pause:
+        _write_request(path, operator_paused=True,
+                       operator_paused_at=now_utc().isoformat())
         alerts.warning("DURAKLATILDI (elle) — yeni islem alinmayacak",
                        source="control")
-        print("  Duraklatildi. Acik pozisyonlar kendi stop/hedefine gore")
+        print("  Duraklatma istegi durum dosyasina yazildi:")
+        print(f"  {path}")
+        print("  Calisan bot bir sonraki tick'te (birkac sn) uygular; kapaliysa")
+        print("  acilista uygular. Acik pozisyonlar kendi stop/hedefine gore")
         print("  yonetilmeye devam eder. Kaldirmak icin: --resume")
         return 0
 
     if args.resume:
+        _write_request(path, operator_paused=False,
+                       operator_paused_at=now_utc().isoformat())
         alerts.send("Duraklatma kaldirildi (elle)", source="control")
-        print("  Devam ediliyor.")
+        print("  Devam istegi durum dosyasina yazildi; bot bir sonraki tick'te uygular.")
+        print("  (Kill switch devredeyse bu komut onu ACMAZ; icin --reset kullanin.)")
         return 0
 
     if args.killswitch:
@@ -103,9 +150,32 @@ def main() -> int:
             "kaldiracli pozisyonlar kapatilir. Elle acilmasi gerekir.",
         ):
             return 1
+        current = _load_for_update(path)
+        if not current.get("engaged"):
+            _write_request(path, engaged=True, reset=None, event={
+                "source": "manual",
+                "reason": "user_command",
+                "message": "scripts/control.py --killswitch",
+                "at": now_utc().isoformat(),
+                "context": {},
+            })
         alerts.critical("KILL SWITCH elle devreye alindi", source="control")
-        print("  Kill switch devrede.")
-        print("  Sistem calisiyorsa bir sonraki dongude uygulanir.")
+        print("  Kill switch istegi durum dosyasina yazildi:")
+        print(f"  {path}")
+        print("  Calisan bot bir sonraki tick'te (birkac sn) uygular: emirler iptal,")
+        print("  pozisyonlar kapatilir. Bot kapaliysa acilista DEVREDE baslar.")
+        print('  Yeniden acmak icin: python scripts/control.py --reset "ne duzeltildi"')
+        return 0
+
+    if args.reset is not None:
+        _write_request(path, engaged=False, reset={
+            "note": args.reset.strip(),
+            "at": now_utc().isoformat(),
+        })
+        alerts.warning(f"KILL SWITCH elle kapatildi: {args.reset.strip()}",
+                       source="control")
+        print("  Reset istegi durum dosyasina yazildi.")
+        print("  Calisan bot bir sonraki tick'te uygular; kapaliysa temiz acilir.")
         return 0
 
     if args.flatten:
