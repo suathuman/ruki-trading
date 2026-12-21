@@ -37,11 +37,12 @@ Açık pozisyon varsa Capital.com platformunda **stopların brokerda durduğunu*
 gözle doğrula. Yeniden başlatma süresince pozisyonları broker stopları korur.
 (2026-12-19 açılışında bot brokerde açık pozisyon görmedi.)
 
-## Hazır bekleyen iki dal (incelendi, main'e alınmadı)
+## Hazır bekleyen dallar (incelendi, main'e alınmadı)
 
 | Dal | Ne yapar | Ne zaman |
 |---|---|---|
 | `fix/live-data-guards` | Veritabanı okunamazsa veya mumlar 3 seanstan eskiyse **tek kritik alarm** ve yeni giriş yok; açık pozisyonların stop yönetimi sürer. Bozuk (NaN/negatif) canlı fiyatta kapanışa düşer. | Bu yeniden başlatmadan **önce** almanı öneririm: 3. adımda bayat veriye karşı ikinci bir emniyet olur. |
+| `fix/news-beta` | Haber puanlayıcı: "going concern" uyarısının **kaldırılması** artık iflas haberi sayılmıyor (önce -0.95 puan alıyordu). `rolling_beta` düzeltmesi (canlıda kullanılmıyor). | Bu yeniden başlatmayla birlikte alınabilir. |
 | `fix/ws-keepalive` | WebSocket'e 25 sn'de bir ping: boş bağlantının 60 sn'de kopmasını önler. | Bu yeniden başlatma doğrulandıktan sonra, ayrı. |
 
 Almak için (botu yeniden başlatmadan hemen önce):

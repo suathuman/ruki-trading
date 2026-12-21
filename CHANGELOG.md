@@ -7,6 +7,12 @@ Commit messages in the history are written in Turkish; entries below are summari
 ## [Unreleased]
 
 ### Added
+- Characterization tests for sizing, margin simulation, FX provider, instrument map, market
+  calendar, realized cost, fundamentals (SUE), universe and the insider-cluster strategy
+  (198 tests; all at 99-100%). Strict xfails document: realized costs are never persisted
+  (`costs.trade_id` is NOT NULL but the tracker writes None, and the error is swallowed),
+  `SurpriseBook.nearest` returns the first rather than the closest match, and insider-cluster
+  accepts a negative days-since-filing.
 - Characterization tests for live modules: paper engine (79% -> 99%), relative strength,
   news scorer and wire parser (130 tests). Strict xfails document two live bugs held for a
   reviewed fix: `rolling_beta` mixes ddof (beta ~1.7% too high) and "removes going concern
