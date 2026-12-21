@@ -7,6 +7,8 @@ Commit messages in the history are written in Turkish; entries below are summari
 ## [Unreleased]
 
 ### Added
+- First tests for `src/learn` (157 tests; statistics checked against scipy, deflated Sharpe,
+  Benjamini-Hochberg, validation boundaries); all learn modules at 99-100% line coverage.
 - Attended-restart runbook `docs/YENIDEN_BASLATMA.md` (checks, rollback to the running commit).
 - Characterization tests for the backtest engine and walk-forward (61 tests) and for
   `src/reflect` (52 tests, all reflect modules at 100% line coverage).
@@ -37,6 +39,9 @@ Commit messages in the history are written in Turkish; entries below are summari
   python-dotenv 1.2.2, streamlit 1.66.1, pillow 13.0.0. The audit job in CI is now blocking.
 
 ### Fixed
+- Hypothesis learning: distinct setups extracted from the same text window were merged as
+  duplicates (shared entry text), silently dropping hypotheses and lowering `n_trials` for the
+  deflated-Sharpe test; synonym aliases matched inside other words ("orb" in "forbes").
 - Backtest engine: a stop or target touched inside the entry bar (fill at that bar's open)
   was ignored, so past backtests were optimistic; stop still wins ties. Re-run results used
   for strategy selection.

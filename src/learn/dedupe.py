@@ -41,6 +41,14 @@ _CANONICAL_LOOKUP: dict[str, str] = {
     alias: canonical for canonical, aliases in SYNONYM_GROUPS.items() for alias in aliases
 }
 
+# Alias'lar kelime siniri ile eslesir ("orb" -> "forbes"/"absorb" ile eslesmez).
+# `cleaned` zaten kucuk harf, noktalama yok, tek bosluk; \w unicode oldugundan
+# Turkce harfler de kelime parcasi sayilir. Uzun alias once denenir (deterministik).
+_ALIAS_PATTERNS: list[tuple[re.Pattern[str], str]] = [
+    (re.compile(rf"(?<!\w){re.escape(alias)}(?!\w)"), canonical)
+    for alias, canonical in sorted(_CANONICAL_LOOKUP.items(), key=lambda kv: (-len(kv[0]), kv[0]))
+]
+
 _STOPWORDS = {"ve", "ile", "bir", "the", "and", "with", "for", "of", "a", "an"}
 
 
@@ -106,8 +114,8 @@ def normalise_name(name: str) -> str:
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
     if cleaned in _CANONICAL_LOOKUP:
         return _CANONICAL_LOOKUP[cleaned]
-    for alias, canonical in _CANONICAL_LOOKUP.items():
-        if alias in cleaned:
+    for alias, canonical in _ALIAS_PATTERNS:
+        if alias.search(cleaned):
             return canonical
     tokens = [t for t in cleaned.split() if t not in _STOPWORDS]
     return " ".join(sorted(tokens)) or cleaned
@@ -142,7 +150,13 @@ def deduplicate(
 
         # Zaten var olan bir kumeye yeterince benziyor mu?
         merged = False
-        for existing in clusters.values():
+        # Bilinen kanonik hipotezler (SYNONYM_GROUPS) giris benzerligiyle ASLA
+        # birlestirilmez: ayni cumleden cikan farkli kurulumlar ayni `giris`i
+        # paylasir (Jaccard 1.0) ve birlesirse n_trials yapay olarak kuculur.
+        # Sadece iki taraf da taninmayan (serbest) ad ise bulanik birlestirme.
+        for existing_key, existing in clusters.items():
+            if key in SYNONYM_GROUPS or existing_key in SYNONYM_GROUPS:
+                continue
             if token_similarity(spec.giris, existing.primary.giris) >= similarity_threshold:
                 existing.variants.append(spec)
                 merged = True

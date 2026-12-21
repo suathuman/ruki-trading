@@ -254,7 +254,8 @@ def generate_detector(hypothesis: CanonicalHypothesis, min_conditions: int = 2) 
                  ("volume_surge", "volume_dry_up"), ("strong_trend", "weak_trend")]
     for a, b in conflicts:
         if a in names and b in names:
-            # Hipotez metninde once gecen kazanir; belirsizse ikisini de at.
+            # Celisen ciftte kutuphane sirasina gore ilk ad (a) kalir, ikincisi (b) atilir;
+            # metindeki gecis sirasi dikkate ALINMAZ.
             names = [n for n in names if n != b]
 
     if len(names) < min_conditions:
