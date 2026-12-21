@@ -1,0 +1,125 @@
+# Başında Durulan Yeniden Başlatma — Runbook
+
+Çalışan bot (launchd `com.ruki.trader`) **2026-12-19 15:11**'de başladı.
+O anki kod `8c33f6e` commit'idir. Bu tarihten sonra `main`'e giren yaklaşık 20
+canlı yol değişikliği, **bir sonraki yeniden başlatmada hep birlikte** yüklenecek.
+Bu belge o yeniden başlatmayı güvenle yapmak içindir.
+
+**Ne zaman:** Piyasa kapalıyken; en iyisi Cumartesi. Hafta içi ABD seansı dışında
+da olur, ama açık pozisyonu olan bir sembolün seansı açıkken yapma.
+
+---
+
+## 0. Öncesi (5 dk)
+
+```bash
+cd ~/Ruki
+git status --short src/ config/        # boş olmalı: canlı kodda commit'lenmemiş değişiklik yok
+.venv/bin/python -m pytest -m "not network" -q   # hepsi geçmeli
+.venv/bin/python scripts/status.py      # açık pozisyonları ve stoplarını not al
+ls data/control_state.json data/risk_state.json   # ikisi de henüz YOK (beklenen)
+```
+
+Açık pozisyon varsa Capital.com platformunda **stopların brokerda durduğunu**
+gözle doğrula. Yeniden başlatma süresince pozisyonları broker stopları korur.
+
+## 1. Yeniden başlat
+
+```bash
+launchctl kickstart -k gui/$(id -u)/com.ruki.trader
+tail -f logs/ruki.log
+```
+
+Açılışta şunları görmelisin:
+
+- `Ruki basladi — ortam demo, broker capital_com, ozkaynak ...`.
+  İlk açılışta değer 2000.00 CHF'tir: defter hâlâ config'ten başlar, broker
+  bakiyesinden değil. Bu bilinen ve açık bir konudur.
+- `kaldirac merdiveninin ... basamaklari ulasilamaz` uyarısı (0.45 ve 0.60
+  basamakları). Bilgi amaçlıdır; davranış değişmez.
+- Açık pozisyon varsa `Yeniden baslatma: N pozisyon sahiplenildi`.
+
+## 2. İlk tick'ten sonra (1–2 dk)
+
+```bash
+ls -la data/control_state.json data/risk_state.json   # ikisi de oluşmuş olmalı
+.venv/bin/python -m json.tool data/control_state.json  # engaged: false beklenir
+.venv/bin/python -m json.tool data/risk_state.json     # equity/peak makul olmalı
+.venv/bin/python scripts/status.py --alerts
+```
+
+Bir dosya oluşmadıysa ya da okunamıyorsa bot yeni girişleri engeller ve bir
+kritik alarm yazar. Pozisyonları **kapatmaz**. Durumu `status.py --alerts` gösterir.
+
+## 3. İlk mutabakat: `upl` para birimi (açık pozisyon varsa)
+
+Capital.com dokümanları pozisyondaki `upl` alanının hangi para biriminde
+olduğunu **belirtmiyor** (2026-12-21'de kontrol edildi). Kod bunun hesap para
+birimi (CHF) olduğunu varsayar. Bir USD pozisyonu için kontrol et:
+
+```
+beklenen_USD = (güncel_fiyat − giriş) × adet × yön
+beklenen_CHF = beklenen_USD × USDCHF
+```
+
+Platformdaki "K/Z" değeri hangisine eşitse `upl` odur. **USD çıkarsa** risk
+kapıları açık zararı yaklaşık %15 büyük görür. Bu güvenli yönde bir hatadır,
+yine de bana bildir.
+
+## 4. İlk gerçek kapanış
+
+Kod, kapanış onayını yalnızca `dealStatus` değeri `ACCEPTED` veya `DELETED`
+ise `FILLED` sayar. Capital.com dokümanları bu değerleri listelemiyor. Başka
+bir yanıtta (boş, durumsuz, tanınmayan) sonuç `PENDING` olur ve pozisyon
+`get_positions` ile doğrulanır. Yani bilinmeyen yanıt güvenli tarafa düşer.
+Kontrol: ilk kapanışta `ruki.log`'da çift kayıt ya da "hayalet kapanış" yok.
+
+## 5. Kullanım değişiklikleri (yeniden başlatmadan sonra geçerli)
+
+| Komut | Etki |
+|---|---|
+| `scripts/control.py --killswitch` | Bir tick içinde her şeyi kapatır; kalıcıdır, çökmede silinmez |
+| `scripts/control.py --pause` / `--resume` | Yeni girişleri durdurur / açar |
+| `scripts/control.py --reset "not"` | Kill switch'i kaldırır (not zorunlu) |
+| `scripts/control.py --reset "not" --rebase-peak` | Drawdown kill'inden çıkış: tepe = mevcut özkaynak, tek seferlik |
+| `scripts/control.py --flatten` | Değişmedi; doğrudan brokerda kapatır |
+
+Bu dosyayı okuduğun an bot hâlâ eski koddaysa `--killswitch` **hiçbir şey
+yapmaz**; acil durumda `--flatten` kullan.
+
+---
+
+## Geri dönüş (bir şey ters giderse)
+
+```bash
+launchctl unload ~/Library/LaunchAgents/com.ruki.trader.plist
+git switch -c geri-donus-8c33f6e 8c33f6e   # main silinmez; yalnız çalışma kopyası eski koda döner
+launchctl load ~/Library/LaunchAgents/com.ruki.trader.plist
+```
+
+Bilmen gerekenler:
+
+- Eski kod `data/control_state.json` ve `data/risk_state.json` dosyalarını
+  **okumaz**. Dosyalar diskte kalır, zarar vermez.
+- **Kill switch tetikliyken geri dönersen, eski kod onu görmez ve işlem yapar.**
+  Önce pozisyonları `--flatten` ile kapat ya da botu kapalı tut.
+- Tekrar `main`'e geçtiğinde (`git switch main`) yeni kod bu dosyaları yeniden
+  okur: eski tepe değeri ve kill durumu geri gelir. Temiz başlamak istersen
+  dosyaları silme, yeniden adlandır (`mv data/risk_state.json data/risk_state.json.eski`).
+
+---
+
+## Bilinen ve henüz çözülmemiş
+
+- **WebSocket akışı her ~90 saniyede kopuyor** (Eylül'den beri, günde ~950
+  kopma, `logs/ruki.log`'da `WS koptu: ... no close frame`). Bağlantı 0–1
+  abonelikle açıkken sunucu ~60 sn sonra düşürüyor; 40 abonelikte (sürekli veri
+  akarken) bağlantı saatlerce dayanıyor. Kod uygulama seviyesinde 5 dakikada
+  bir ping atıyor; sunucu buna ulaşmadan kesiyor. Açık pozisyonun fiyat akışı
+  her döngüde ~30 sn boşta kalıyor. Önerilen düzeltme (ping'i ~30 sn'ye
+  indirmek) canlı yol değişikliğidir; `fix/ws-keepalive` dalında hazır ve incelendi,
+  bu yeniden başlatma doğrulandıktan **sonra** ayrı bir yeniden başlatmayla
+  yüklenecek. Başarı ölçütü: `grep -c "WS koptu" logs/ruki.log` günlük artışı
+  ~950'den belirgin biçimde düşmeli.
+- `logs/ruki.log` döndürülmüyor (~100 MB ve büyüyor).
+- Fiyatı çözülemeyen dolumda işlem kaydı kaymayı 0 gösterir.
