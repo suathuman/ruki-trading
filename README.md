@@ -44,6 +44,7 @@ Auf dieser Seite stehen bewusst keine Renditezahlen. Was im Demobetrieb verdient
 - `scripts/` Daten laden, Backtests, Ereignisstudien (`run_event_study.py`, `run_pead_study.py`), Messung gegen Placebo (`measure_edge.py`)
 - `tests/` 1706 Testfunktionen in 98 Dateien, darunter ein Test gegen Blick in die Zukunft
 - `config/` Grundkonfiguration und Umgebungen (`demo`, `paper`, `live`)
+- `docs/ARCHITECTURE.md` Architekturüberblick (englisch): Prozesse, Tick-Schleife, Live-Pfad, Datenfluss, Sicherheitsmechanismen
 
 Technik: Python 3.12, PostgreSQL, Redis, Docker.
 
