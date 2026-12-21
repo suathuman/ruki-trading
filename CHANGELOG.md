@@ -25,7 +25,7 @@ Commit messages in the history are written in Turkish; entries below are summari
 - Explicit all-rights-reserved `LICENSE` with a trading-risk disclaimer.
 - Startup warning listing drawdown-ladder rungs that can never apply because the
   `risk.max_drawdown_pct` full stop triggers first (demo: rungs 0.45 and 0.60).
-- GitHub Actions CI (ruff, pytest with coverage gate, non-blocking mypy and pip-audit).
+- GitHub Actions CI (ruff, mypy, pytest with coverage gate, pip-audit; all blocking).
 - `requirements-dev.txt`, `.pre-commit-config.yaml`, `.dockerignore`.
 - `CONTRIBUTING.md`, `SECURITY.md`, this changelog.
 - 67 characterization tests for the position/trade stores and restart recovery
