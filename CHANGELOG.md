@@ -33,7 +33,8 @@ Commit messages in the history are written in Turkish; entries below are summari
 - 63 HTTP-level tests for the Capital.com adapter (coverage 41% -> 96%), no network.
 - 125 characterization tests for the orchestrator (coverage 52% -> 98%), pinning the
   candidate gates, open path, in-flight locks, trailing stops, reconcile and lifecycle.
-- mypy type-checks `src/core`, `src/risk` and `src/execution`; blocking in CI.
+- mypy type-checks `src/core`, `src/risk`, `src/execution` and the research/reporting modules
+  (backtest engine, analysis, learn, reflect, shadow, reporting); blocking in CI.
 
 ### Changed
 - `src/orchestrator.py` split (move-only) into mixins under `src/orchestration/` (reporting,

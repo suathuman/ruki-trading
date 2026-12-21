@@ -356,6 +356,7 @@ class BacktestEngine:
                     code = decision.reject_code.value if decision.reject_code else "unknown"
                     rejection_breakdown[code] = rejection_breakdown.get(code, 0) + 1
                     continue
+                assert decision.size is not None  # onaylanan karar her zaman boyut tasir
 
                 position = self._open(signal, decision.size.size, ctx, sector, cost_decision)
                 if position is not None:

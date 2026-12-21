@@ -185,7 +185,7 @@ def build_intraday_events(
             # Naif `min(d for d in by_session if d > filing_date)` kalibi,
             # intraday penceresinden ONCEKI tum dosyalamalari pencerenin
             # ILK gunune eslerdi (olculen: 210 olay yerine 8.654).
-            session_date = next_session_after(by_session.keys(), filing_date)
+            session_date = next_session_after(list(by_session), filing_date)
             if session_date is None:
                 continue
             session = by_session[session_date].sort_values("_minute")

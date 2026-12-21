@@ -90,10 +90,11 @@ def forward_return(
     if lookup_cache is None:
         lookup = {d: i for i, d in enumerate(dates)}
     else:
-        lookup = lookup_cache.get(ticker)
-        if lookup is None:
-            lookup = {d: i for i, d in enumerate(dates)}
-            lookup_cache[ticker] = lookup
+        cached = lookup_cache.get(ticker)
+        if cached is None:
+            cached = {d: i for i, d in enumerate(dates)}
+            lookup_cache[ticker] = cached
+        lookup = cached
 
     start = session_index(lookup, when)
     if start is None:

@@ -80,10 +80,16 @@ exclude_lines = [
   "if TYPE_CHECKING:",
 ]
 
-# Non-blocking for now: `mypy` currently reports a handful of errors that
-# follow imports from src/core and src/risk into src/features and src/signals.
+# Blocking in CI. Checked: core, risk, execution and the off-live-path research/
+# reporting modules. Live strategy and data modules are not typed yet (see override).
 [tool.mypy]
 python_version = "3.12"
 ignore_missing_imports = true
-files = ["src/core", "src/risk", "src/execution"]
+files = ["src/core", "src/risk", "src/execution", "src/backtest/engine.py", "src/backtest/metrics.py", "src/backtest/walkforward.py", "src/analysis", "src/learn", "src/reflect", "src/shadow", "src/reporting"]
 warn_unused_ignores = true
+
+# Modules reached only through imports from the checked files above and not yet
+# typed: their errors are not reported until they are added to `files`.
+[[tool.mypy.overrides]]
+module = ["src.strategies.*", "src.data.*", "src.backtest.paper_engine"]
+ignore_errors = true
