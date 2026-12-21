@@ -31,3 +31,4 @@ python-telegram-bot==21.9
 streamlit==1.66.1
 plotly==5.24.1
 pillow==13.0.0  # transitive (streamlit); pinned to fix PYSEC-2026 advisories
+pyarrow==25.0.1  # transitive (streamlit); newer pyarrow needs numpy>=2, which the numpy==1.26.4 pin excludes

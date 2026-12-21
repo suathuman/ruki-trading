@@ -7,6 +7,9 @@ Commit messages in the history are written in Turkish; entries below are summari
 ## [Unreleased]
 
 ### Added
+- Characterization tests for the research modules (edge_lab, pead, event_study,
+  instrument_survey, target_seeker, feasibility, structure; 166 tests, 94-100% covered), with
+  strict xfails documenting suspected research biases.
 - Tests for the Streamlit dashboard (driven headless via `AppTest`, no port), healthcheck,
   shadow store and tax report (54 tests; dashboard 0% -> 90%).
 - First tests for `src/learn` (157 tests; statistics checked against scipy, deflated Sharpe,
@@ -41,6 +44,8 @@ Commit messages in the history are written in Turkish; entries below are summari
   python-dotenv 1.2.2, streamlit 1.66.1, pillow 13.0.0. The audit job in CI is now blocking.
 
 ### Fixed
+- `requirements.txt`: pin `pyarrow==25.0.1`; the unpinned transitive pyarrow needs numpy>=2 and
+  broke dashboard tables on fresh installs.
 - Tax report: the tax year was cut at UTC midnight while the report shows Zurich time; trades
   closed between 00:00 and 01:00/02:00 Zurich on 1 January landed in the previous year. Now cut
   at Europe/Zurich midnight.
