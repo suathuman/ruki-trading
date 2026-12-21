@@ -58,6 +58,8 @@ Commit messages in the history are written in Turkish; entries below are summari
   targets wrongly; edge_lab exposed an earnings filing at the open of its own (time-less)
   filed date, a look-ahead. Research is now visible from the next bar, which is what live
   trading sees in practice (filings arrive via the 23:30 Zurich maintenance run).
+- `requirements.txt`: pin `lxml` (HTML parser for `pandas.read_html` in index history; fresh
+  installs had none).
 - `requirements.txt`: pin `pyarrow==25.0.1`; the unpinned transitive pyarrow needs numpy>=2 and
   broke dashboard tables on fresh installs.
 - Tax report: the tax year was cut at UTC midnight while the report shows Zurich time; trades
