@@ -361,13 +361,29 @@ class BacktestEngine:
                 if position is not None:
                     positions[ticker] = position
                     trades_this_week += 1
+                    # Giris t mumunun ACILISINDA dolar; mumun geri kalan
+                    # araligi (dip/tepe) dolumdan SONRA gerceklesir. Bu
+                    # yuzden stop/hedef giris mumunda da gecerlidir.
+                    entry_bar = self._bar_at(prepared, ticker, ts)
+                    if entry_bar is not None:
+                        record = self._try_exit(position, entry_bar, ts, entry_bar=True)
+                        if record is not None:
+                            closed.append(record)
+                            equity += record.pnl_usd
+                            pnl_today += record.pnl_usd
+                            pnl_week += record.pnl_usd
+                            calibration_preds.append(position.signal.confidence)
+                            calibration_outs.append(1 if record.pnl_usd > 0 else 0)
+                            del positions[ticker]
+                            peak_equity = max(peak_equity, equity)
+                            equity_curve[-1] = equity  # bu mumun noktasi
                     state = self._refresh_state(state, positions, equity, peak_equity, pnl_today, pnl_week, trades_this_week, ts)
 
         # --- kalan pozisyonlari kapat ---
         final_ts = timeline[-1]
         for ticker, pos in list(positions.items()):
             bar = self._bar_at(prepared, ticker, final_ts)
-            price = float(bar["close"]) if bar is not None else pos.entry_price
+            price = float(bar["bar_close"]) if bar is not None else pos.entry_price
             record = self._close(pos, price, final_ts, "time")
             closed.append(record)
             equity += record.pnl_usd
@@ -531,7 +547,9 @@ class BacktestEngine:
             peak_price=fill,
         )
 
-    def _try_exit(self, pos: BacktestPosition, bar, ts: datetime) -> TradeRecord | None:
+    def _try_exit(
+        self, pos: BacktestPosition, bar, ts: datetime, entry_bar: bool = False  # noqa: ANN001
+    ) -> TradeRecord | None:
         """Mum ici stop/hedef tetiklemesi.
 
         KOTUMSER VARSAYIM: ayni mumda hem stop hem hedef vurulduysa STOP
@@ -557,6 +575,10 @@ class BacktestEngine:
         atr = bar.get("atr_14")
         if atr is not None and not pd.isna(atr):
             pos.update_trail(high, low, float(atr))
+
+        if entry_bar:
+            # Giris mumunda sure bazli cikis yok (held=0); kapanis cikisi sonraki mumlarda.
+            return None
 
         # Sure bazli cikis: sinyalin kendi penceresi varsa O gecerlidir.
         # Motorun genel `max_holding_days` degeri bir ust sinirdir.
