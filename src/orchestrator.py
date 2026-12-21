@@ -62,6 +62,14 @@ from src.monitoring.metrics import REGISTRY
 from src.execution.fx_bridge import FxBridge
 from src.monitoring.alerts import AlertLog, Severity
 from src.monitoring.status import SystemStatus, format_positions
+from src.orchestration.constants import (  # noqa: F401 — re-export
+    _TIME_EXIT_REALERT_SECONDS,
+    _TIME_EXIT_RETRY_SECONDS,
+)
+from src.orchestration.exits import ExitsMixin
+from src.orchestration.helpers import HelpersMixin
+from src.orchestration.reconciliation import ReconciliationMixin
+from src.orchestration.reporting import ReportingMixin
 from src.reflect.rationale import seal_rationale
 from src.reflect.snapshot import capture_snapshot
 from src.risk.blackout import BlackoutChecker
@@ -138,12 +146,6 @@ class Candidate:
         return self.score < other.score
 
 
-# Basarisiz sure cikisini ayni ticker icin en sik bu aralikta yeniden dene.
-_TIME_EXIT_RETRY_SECONDS = 900.0
-# Suren bir sure-cikisi hatasi icin kritik alarmin yeniden hatirlatilma araligi.
-_TIME_EXIT_REALERT_SECONDS = 6 * 3600.0
-
-
 @dataclass
 class OrchestratorState:
     equity: float
@@ -159,7 +161,7 @@ class OrchestratorState:
     calibration_outcomes: list[int] = field(default_factory=list)
 
 
-class Orchestrator:
+class Orchestrator(ReportingMixin, HelpersMixin, ReconciliationMixin, ExitsMixin):
     """Sistemin ana dongusu ve tum bilesenlerinin sahibi."""
 
     def __init__(
@@ -408,26 +410,6 @@ class Orchestrator:
             return AlpacaBroker(environment=self.config.environment)
         raise ValueError(f"desteklenmeyen broker: {name}")
 
-    def reports(self) -> dict[str, str]:
-        """Disaridan okunabilir rapor uretecleri.
-
-        Eskiden bunlar Telegram komutlariydi (`/status`, `/pnl`, ...).
-        Telegram kaldirildi ama raporlarin kendisi kaldi: artik CLI
-        (`scripts/status.py`) ve dashboard ayni ureteclerden okuyor.
-
-        Komutlarin aksine bunlar YALNIZCA OKUR. Durdurma/duraklatma
-        gibi eylemler `scripts/control.py` uzerinden, acikca
-        cagrilarak yapilir — bir sohbet penceresinden kazara
-        tetiklenemezler.
-        """
-        return {
-            "durum": self.status().render(),
-            "pozisyonlar": format_positions(self._position_dicts()),
-            "pnl": self._pnl_report(),
-            "maliyet": self._costs_report(),
-            "kalibrasyon": self._calibration_report(),
-        }
-
     # ------------------------------------------------------------------
     # Ana dongu
     # ------------------------------------------------------------------
@@ -620,17 +602,6 @@ class Orchestrator:
 
         self._evaluate_candidates(now)
 
-    @staticmethod
-    def _signal_day(now: datetime) -> date:
-        """Gunluk sinyal kapisinin gunu: ET islem gunu (UTC takvim gunu DEGIL).
-
-        UTC kullanmak sayaci 19:00/20:00 ET'de (UTC gece yarisi) sifirlardi.
-        """
-        return to_market(now).date()
-
-    def _due(self, last: datetime | None, interval_seconds: float, now: datetime) -> bool:
-        return last is None or (now - last).total_seconds() >= interval_seconds
-
     def _in_session_blackout(self, now: datetime) -> bool:
         """Seans acilis/kapanis karartmasinda miyiz?
 
@@ -726,27 +697,6 @@ class Orchestrator:
 
         self._sync_stream_watchlist()
 
-    def _strategy_interest(self, contexts: dict[str, MarketContext]) -> set[str]:
-        """Acik stratejilerin SINYAL URETTIGI semboller.
-
-        Tarayicinin skor siralamasi bu sembolleri dusurmemeli — bir
-        strateji ona bakip "evet" demisse, onu izleme listesinden
-        cikarmak sistemi kendi sinyaline kor yapar.
-
-        Strateji patlarsa o sembol ATLANIR, tarama durmaz: tek bir
-        bozuk strateji tum aday secimini dusuremez.
-        """
-        interest: set[str] = set()
-        for ticker, ctx in contexts.items():
-            for strategy in self.strategies:
-                try:
-                    if strategy.evaluate(ctx) is not None:
-                        interest.add(ticker)
-                        break
-                except Exception:  # noqa: BLE001
-                    log.debug("%s ilgi taramasinda patladi (%s)", strategy.name, ticker)
-        return interest
-
     def _sync_stream_watchlist(self) -> None:
         """Tarama sonucunu canli akisin abonelik listesine cevirir.
 
@@ -772,7 +722,6 @@ class Orchestrator:
             if (epic := self.instruments.epic_for(ticker))
         }
         self.stream_client.set_watchlist(epics, pinned)
-
 
     def _evaluate_candidates(self, now: datetime) -> None:
         """KATMAN 2 — dar takip: sinyal -> maliyet -> risk -> emir."""
@@ -1215,47 +1164,6 @@ class Orchestrator:
         self._inflight_orders.pop(ticker, None)
         return False
 
-    def _quote_age(self, ticker: str, now: datetime) -> float | None:
-        """O SEMBOLUN son kotasyonunun yasi (sn).
-
-        ONCEKI HALI VE NEDEN YANLISTI: burasi `self.feed.silence_seconds()`
-        okuyordu — sembolden bagimsiz, GENEL bir nabiz. O nabiz ise
-        yalnizca `_build_context` icinde, yani 300 saniyede bir calisan
-        taramada atiyordu. Kapi 5 saniye istiyordu; yani kapi yapisal
-        olarak kapaliydi ve canlida 185 sinyali tek basina eledi.
-
-        UC DURUM, UC FARKLI ANLAM — ve ikisi kolayca karistirilir:
-
-          akis yok            -> None. Kapi UYGULANMAZ. Mock broker ve
-                                 backtest boyledir: fiyat deterministik
-                                 beslenir, tazelik diye bir kavram yok.
-
-          akis var, kotasyon
-          gelmemis            -> `inf`. Kapi KAPANIR. "Bilmiyorum" ile
-                                 "taze" ayni sey degildir; None donmek
-                                 kapiyi sessizce acardi ve sistem
-                                 fiyatini hic gormedigi bir sembolde
-                                 islem acardi.
-
-          akis var, kotasyon
-          var                 -> gercek yas.
-        """
-        if self.stream is None:
-            return None
-
-        # Onbellek EPIC ile anahtarlanir (WS mesajlari epic tasir).
-        epic = self.instruments.epic_for(ticker) or ticker
-        age = self.stream.cache.age_seconds(epic, now)
-        return float("inf") if age is None else age
-
-    def _safe_eval(self, strategy: Strategy, ctx: MarketContext) -> Signal | None:
-        try:
-            return strategy.evaluate(ctx)
-        except Exception:  # noqa: BLE001 — bir strateji tum sistemi dusurmez
-            log.exception("%s stratejisi patladi (%s)", strategy.name, ctx.ticker)
-            REGISTRY.increment("strategy_errors")
-            return None
-
     def _build_context(self, ticker: str, now: datetime) -> MarketContext | None:
         """DB'den son mumlari okuyup karar cercevesi uretir."""
         from src.db.session import session_scope
@@ -1630,220 +1538,6 @@ class Orchestrator:
     # Mutabakat ve durum
     # ------------------------------------------------------------------
 
-    def _close_expired_positions(self, now: datetime) -> None:
-        """Tutma penceresi dolan pozisyonlari kapatir (Bolum 9.3).
-
-        Backtest motoruyla AYNI kural: sinyalin kendi
-        `max_holding_days` degeri gecerlidir; sinyal bir sey
-        soylemiyorsa pozisyona DOKUNULMAZ.
-
-        Neden "soylemiyorsa dokunulmaz": kurtarilmis pozisyonlarin
-        (`_recovery_signal`) `max_holding_days` degeri BOS birakilir,
-        cunku o pozisyonun hangi tezle acildigi bilinmiyor. Bilmedigimiz
-        bir tez icin uydurma bir sure koymak, pozisyonu keyfi bir anda
-        kapatmak olur.
-        """
-        for ticker in list(self._time_exit_failed):
-            if ticker not in self.paper.state.positions:
-                del self._time_exit_failed[ticker]
-                self._time_exit_alerted.pop(ticker, None)
-        for ticker, position in list(self.paper.state.positions.items()):
-            signal = getattr(position, "signal", None)
-            limit = getattr(signal, "max_holding_days", None) if signal else None
-            if limit is None or limit <= 0:
-                continue
-
-            entry_ts = getattr(position, "entry_ts", None)
-            if entry_ts is None:
-                continue
-
-            held_days = (now - entry_ts).total_seconds() / 86400
-            if held_days < float(limit):
-                continue
-
-            son = self._time_exit_failed.get(ticker)
-            # Negatif fark = saat geri adim atti; o durumda bastirma, hemen dene.
-            if son is not None and 0 <= (now - son).total_seconds() < _TIME_EXIT_RETRY_SECONDS:
-                continue
-
-            try:
-                record = self.paper.close_position(ticker, reason="time")
-            except Exception as exc:  # noqa: BLE001 — bir cikis tum dongu dusurmez
-                self._time_exit_failed[ticker] = now
-                son_alarm = self._time_exit_alerted.get(ticker)
-                # Alarm ilk hatada, sonra hata surdukce en fazla 6 saatte bir; arasi loga.
-                if son_alarm is None or not (
-                    0 <= (now - son_alarm).total_seconds() < _TIME_EXIT_REALERT_SECONDS
-                ):
-                    self._time_exit_alerted[ticker] = now
-                    self.notifier.critical(
-                        f"{ticker} sure bazli cikisi basarisiz: {exc}",
-                        source="time_exit",
-                    )
-                else:
-                    log.warning("%s sure cikisi hala basarisiz: %s", ticker, exc)
-                continue
-            self._time_exit_failed.pop(ticker, None)
-            self._time_exit_alerted.pop(ticker, None)
-
-            if record is None:
-                continue
-
-            REGISTRY.increment("time_exits")
-            log.info(
-                "SURE CIKISI %s — %.1f gun tutuldu (limit %.1f), PnL %+.2f $",
-                ticker, held_days, float(limit), record.pnl_usd,
-            )
-
-    def _maintain_trailing_stops(self, now: datetime) -> None:
-        """Acik pozisyonlarin stoplarini ATR takibine gore ilerletir.
-
-        UC KURAL:
-          1. Stop ASLA geri cekilmez. Geri cekilebilen bir "takip"
-             stop, kayip buyudukce riski genisletmektir.
-          2. Yerel durum ancak broker ONAYLADIKTAN sonra guncellenir.
-             Tersi, gerceklesmemis bir korumaya guvenmek olurdu.
-          3. Basarisizlik SESSIZ GECILMEZ; alarm defterine duser.
-        """
-        positions = list(self.paper.state.positions.items())
-        if not positions:
-            return
-
-        for ticker, position in positions:
-            signal = getattr(position, "signal", None)
-            if signal is None or getattr(signal, "trail_atr", None) is None:
-                continue
-
-            context = self._build_context(ticker, now)
-            if context is None:
-                continue
-
-            atr = float(context.decision.get("atr_14") or 0.0)
-            price = float(context.reference_price or 0.0)
-            if atr <= 0 or price <= 0:
-                continue
-
-            new_stop = self._trailed_stop(position, signal, price, atr)
-            if new_stop is None:
-                continue
-
-            # Daha once REDDEDILEN degere yeterince yakinsa deneme.
-            # Esik ATR'nin %10'u: fiyat gercekten hareket ettiginde
-            # yeni stop bundan fazla ilerler ve deneme kendiliginden
-            # yeniden yapilir.
-            son_red = self._rejected_stops.get(ticker)
-            if son_red is not None and abs(new_stop - son_red) < atr * 0.10:
-                continue
-
-            deal_id = getattr(position, "broker_deal_id", None)
-            if not deal_id:
-                # Broker tarafinda kimlik yoksa guncelleme yapilamaz;
-                # yerel stopu tek basina ilerletmek, var olmayan bir
-                # korumaya guvenmektir.
-                continue
-
-            try:
-                accepted = self.broker.update_stop(deal_id, new_stop)
-            except Exception as exc:  # noqa: BLE001
-                self.notifier.critical(
-                    f"{ticker} takip stopu guncellenemedi: {exc}",
-                    source="trailing",
-                )
-                continue
-
-            if accepted:
-                self._rejected_stops.pop(ticker, None)
-                # ALAN ADI `stop`, `stop_price` DEGIL.
-                #
-                # `Signal.stop_price` ile `PaperPosition.stop` farkli
-                # adlar tasiyor ve burasi yanlisini kullaniyordu. Kod
-                # BUGUNE KADAR HIC CALISMADI: earnings_drift
-                # `trail_atr` tanimlamaz, o yuzden dongu her seferinde
-                # `continue` ediyordu. trend_breakout ilk pozisyonunu
-                # acinca (2026-09-14 17:16) yol ilk kez yurudu,
-                # AttributeError firlatti ve KILL SWITCH'i tetikledi —
-                # yani tek bir yanlis alan adi tum sistemi durdurdu.
-                position.stop = new_stop
-                if self.position_store is not None:
-                    self.position_store.save(
-                        position, self.instruments.epic_for(ticker),
-                    )
-                REGISTRY.increment("trailing_stop_updates")
-            else:
-                # ─── REDDEDILEN DEGER HATIRLANIR ──────────────────
-                #
-                # Broker'in "hayir"i bir cevaptir; ayni degeri her
-                # tikte yeniden sormak onu cevap saymamaktir.
-                #
-                # Olculdu (2026-09-14 17:25): ESTC icin istenen stop
-                # 84.6987, giris 84.58 — girisin %0.14 ustunde. Broker
-                # minimum stop mesafesi kuraliyla reddetti ve sistem
-                # ayni degeri 5 saniyede bir yeniden denedi: dakikada
-                # 12 bosuna broker cagrisi ve ayni uyari tekrar tekrar.
-                #
-                # Artik reddedilen deger kaydedilir ve stop ANLAMLI
-                # olcude ilerlemeden tekrar denenmez. Fiyat gercekten
-                # hareket ettiginde yeni deger zaten farkli olur ve
-                # deneme kendiliginden yeniden yapilir.
-                self._rejected_stops[ticker] = new_stop
-                self.notifier.warning(
-                    f"{ticker} takip stopunu broker reddetti "
-                    f"(istenen {new_stop:.4f}) — pozisyon ESKI stopla duruyor. "
-                    f"Stop anlamli olcude ilerlemeden tekrar denenmeyecek.",
-                    source="trailing",
-                )
-
-    @staticmethod
-    def _trailed_stop(position, signal, price: float, atr: float) -> float | None:  # noqa: ANN001
-        """Yeni stop seviyesi; ilerleme yoksa None.
-
-        Backtest motoruyla AYNI formul (src/backtest/engine.py).
-        Iki ayri formul yazmak, iki ayri sistem yazmaktir.
-        """
-        current = float(position.stop or 0.0)
-        if signal.direction is Direction.LONG:
-            candidate = price - signal.trail_atr * atr
-            return candidate if candidate > current else None
-        candidate = price + signal.trail_atr * atr
-        if current <= 0:
-            return candidate
-        return candidate if candidate < current else None
-
-    def _refresh_account_currency(self) -> None:
-        """Hesap para birimini brokerden ogrenir ve kur koprusune bildirir.
-
-        Baslangicta USD varsayiliyor. Demo hesabi CHF cikti; varsayimi
-        duzeltmeden calismak, tum pozisyon boyutlarini kur farki kadar
-        yanlis hesaplardi.
-
-        Bir kez basarili olduktan sonra tekrar sorulmaz — hesap para
-        birimi degismez.
-        """
-        if getattr(self, "_currency_known", False):
-            return
-        try:
-            account = self.broker.get_account()
-        except Exception as exc:  # noqa: BLE001
-            log.debug("hesap para birimi okunamadi: %s", exc)
-            return
-
-        currency = (getattr(account, "currency", None) or "").upper()
-        if not currency:
-            return
-
-        if currency != self.fx.account_currency:
-            log.info(
-                "hesap para birimi: %s (varsayilan %s degistirildi)",
-                currency, self.fx.account_currency,
-            )
-            self.notifier.send(
-                f"Hesap para birimi {currency}. Enstrumanlar farkli para "
-                f"biriminde ise pozisyon boyutu kurla cevrilir.",
-                source="fx",
-            )
-        self.fx = FxBridge(account_currency=currency)
-        self._currency_known = True
-
     def _reconcile(self) -> None:
         self.state.last_reconcile_at = now_utc()
         self._refresh_account_currency()
@@ -1885,369 +1579,9 @@ class Orchestrator:
             for line in report.corrected:
                 log.warning("mutabakat duzeltmesi: %s", line)
 
-    def _classify_closed_trade(self, position, record) -> None:  # noqa: ANN001
-        """Kapanan her islemi SINIFLANDIRIR ve deftere yazar.
-
-        KULLANICI TALEBI: "her alim satimdan sonra kendine analiz
-        yapsin — neyi iyi yapti, neden hata yapti, sonra kendini
-        gelistirsin."
-
-        Ilk ikisi burada yapilir. UCUNCUSU KASITLI OLARAK YAPILMAZ.
-
-        ─── NEDEN TEK ISLEMDEN PARAMETRE DEGISMEZ ────────────────────
-
-        Bolum 17.6: "Ruki'nin kendi islemlerinden cikardigi ders,
-        YouTube'dan cikardigi ders kadar supheyle karsilanir."
-
-        Config `single_trade_influence: 0` diyor ve bu bir ihtiyat
-        degil, ARITMETIK: olculen kazanma orani %51.2. Yani her iki
-        islemden biri zaten kaybediyor. Tek bir kaybi "hata" sayip
-        ayar degistirmek, gurultuye gore ayar degistirmektir — ve
-        gurultu her seferinde baska yone isaret eder.
-
-        Degisiklik kapisi 30 kapanmis islem (`min_cases_for_param_change`)
-        ve o kapiyi `reflect` acar, orkestrator degil.
-
-        ─── O HALDE BURADA NE OLUYOR ─────────────────────────────────
-
-        Her islem A-E arasinda siniflandirilir ve gerekcesi deftere
-        yazilir:
-            A strateji mantigi  B rejim  C yurutme
-            D boyutlandirma     E dogru karar kotu sonuc
-        Siniflandirma BIRIKIR; 30 islem dolunca `reflect` oruntuyu
-        arar. Tek islem bir veri noktasidir, bir ders degil.
-
-        A kategorisi tek islemle ATANMAZ (taxonomy.py) — strateji
-        mantigi hakkinda tek islemden cikarim yapmak tam olarak
-        yasaklanan seydir.
-        """
-        if self.trade_store is None:
-            return
-        try:
-            from src.reflect.taxonomy import ClassificationInputs, classify
-
-            size_info = getattr(getattr(position, "risk_decision", None), "size", None)
-            siniflandirma = classify(ClassificationInputs(
-                trade=record,
-                realized_slippage_usd=abs(position.entry_slippage * position.size),
-                modeled_slippage_usd=float(position.spread_cost or 0.0),
-                was_partial_fill=bool(getattr(position, "is_partial", False)),
-                regime_at_entry=position.signal.regime.value,
-                strategy_active_regimes={
-                    r.value for st in self.strategies
-                    if st.name == position.signal.strategy
-                    for r in st.active_regimes()
-                },
-                risk_pct_used=(
-                    float(getattr(size_info, "risk_account", 0.0) or 0.0)
-                    / self.paper.state.equity
-                    if self.paper.state.equity > 0 else 0.0
-                ),
-                risk_pct_limit=self.config.risk.risk_per_trade_pct,
-            ))
-            self.trade_store.record_classification(
-                position.broker_deal_id, position.signal.ticker, siniflandirma,
-            )
-            log.info(
-                "ISLEM ANALIZI %s: %s — %s",
-                position.signal.ticker, siniflandirma.category.value,
-                siniflandirma.rationale[:120],
-            )
-        except Exception as exc:  # noqa: BLE001 — analiz hatasi islemi bozmaz
-            log.warning("%s islem analizi yapilamadi: %s", position.signal.ticker, exc)
-
-    def _apply_reconcile_corrections(self, discrepancies, broker_positions) -> list[str]:  # noqa: ANN001
-        """Otomatik duzeltilebilir uyusmazliklari giderir.
-
-        TEK DOGRU KAYNAK BROKERDIR (Bolum 20.3): yerel defter ona
-        uydurulur, tersi degil. Bu yuzden burasi brokere HICBIR emir
-        gondermez — yalnizca yerel kaydi gerceklige esitler.
-
-        Yalnizca `auto_correctable` isaretli olanlar islenir. Yon
-        uyusmazligi ve stop'suz pozisyon kasten disaridadir: onlar
-        sistemin durumu hakkinda temelden yanildigi anlamina gelir ve
-        kill switch'e gider.
-        """
-        from src.execution.reconciler import DiscrepancyKind
-
-        applied: list[str] = []
-        local_by_deal = {
-            p.broker_deal_id: (ticker, p)
-            for ticker, p in self.paper.state.positions.items()
-            if p.broker_deal_id
-        }
-        broker_by_deal = {p.broker_deal_id: p for p in broker_positions if p.broker_deal_id}
-
-        for d in discrepancies:
-            if not d.auto_correctable:
-                continue
-            entry = local_by_deal.get(d.identifier)
-            if entry is None:
-                continue
-            ticker, position = entry
-
-            if d.kind is DiscrepancyKind.MISSING_POSITION:
-                # Brokerda yok -> bracket dolmus. Yerel defteri kapat,
-                # brokere DOKUNMA (skip_broker): var olmayan bir deal'i
-                # kapatmaya calismak en iyi ihtimalle hata doner.
-                #
-                # CIKIS FIYATI BROKERDEN SORULUR, TAHMIN EDILMEZ.
-                #
-                # Ilk surumde "bilmiyoruz, kotumser davranalim" diye
-                # STOP fiyati yaziliyordu. Canlida olculdu ve YANLISTI:
-                # DELL gercekte 508.55'ten kapanmisti, defter onu
-                # 437.59'dan yazdi — PnL -56.45 yerine -173.70, 3.1 kat.
-                #
-                # Asil tehlike de bu degildi: HEDEF dolan bir islem de
-                # stoptan yazilacakti, yani KAZANAN islem deftere
-                # KAYBEDEN olarak gececekti. "Kotumser" olmak, sistematik
-                # olarak yanlis olmanin mazereti degil — ozellikle o
-                # defteri kalibrasyon ve `reflect` okuyorken.
-                #
-                # Broker TEK DOGRU KAYNAKTIR (Bolum 20.3) ve gerceklesen
-                # sonucu zaten tutuyor.
-                exit_price, kaynak = self._realized_exit_price(position)
-                record = self.paper.close_position(
-                    ticker, reason="broker", price=exit_price, skip_broker=True,
-                )
-                if record is not None:
-                    REGISTRY.increment("reconcile_auto_closed")
-                    applied.append(
-                        f"{ticker} yerelde kapatildi (brokerda yok); "
-                        f"cikis {exit_price:.2f} [{kaynak}], PnL {record.pnl_usd:+.2f}"
-                    )
-
-            elif d.kind is DiscrepancyKind.SIZE_MISMATCH:
-                bpos = broker_by_deal.get(d.identifier)
-                if bpos is None:
-                    continue
-                # Kismi dolum veya kismi kapanma: brokerdeki boyut dogrudur.
-                onceki = position.size
-                position.size = bpos.size
-                if self.position_store is not None:
-                    self.position_store.save(position, getattr(bpos, "epic", None))
-                REGISTRY.increment("reconcile_size_synced")
-                applied.append(
-                    f"{ticker} boyut brokerla esitlendi: {onceki:.4f} -> {bpos.size:.4f}"
-                )
-
-        return applied
-
-    def _broker_entry_price(self, ticker: str, deal_id: str | None) -> float | None:
-        """Onayinda seviye olmayan giris dolumunun brokerdeki gercek fiyati.
-
-        Yalnizca deal id ESLESIRSE fiyat dondurur: ayni epic'te baska bir
-        pozisyonun fiyatini almak, olculmemis bir fiyati olculmus gibi
-        yazmaktir. Bulunamazsa None — cagiran sinyal fiyatina duser ve
-        kayma gozlemini ATLAR.
-        """
-        if not deal_id:
-            return None
-        for p in self.broker.get_positions():
-            if p.broker_deal_id == deal_id and p.entry_price:
-                return float(p.entry_price)
-        log.warning("%s giris fiyati brokerde bulunamadi (deal %s)", ticker, deal_id)
-        return None
-
-    def _realized_exit_price(self, position) -> tuple[float, str]:  # noqa: ANN001
-        """Kapanmis pozisyonun cikis fiyati ve o fiyatin NEREDEN geldigi.
-
-        Sira, guvenilirlik sirasidir:
-
-          1. BROKERIN GERCEKLESEN PnL'i — tek dogru kaynak. Hesap para
-             biriminde gelir, enstruman birimine cevrilir ve ondan
-             ima edilen cikis fiyati turetilir:
-
-                 cikis = giris + (pnl_enstruman / (adet * yon))
-
-          2. CANLI KOTASYON — broker gecmisi vermiyorsa en yakin
-             tahmin. Stop'tan cok daha iyidir.
-
-          3. GIRIS FIYATI — hicbir sey bilinmiyorsa. PnL sifir yazilir;
-             bu, uydurma bir kar veya zarar yazmaktan durusttur.
-
-        Donen ikinci deger kaynagi ADLANDIRIR: islem defterine bakan
-        biri, o satirin olculmus mu tahmin mi oldugunu gorebilmeli.
-        """
-        deal_id = getattr(position, "broker_deal_id", None)
-        size = float(getattr(position, "size", 0.0) or 0.0)
-        entry = float(getattr(position, "entry_price", 0.0) or 0.0)
-        sign = position.signal.direction.sign
-
-        if deal_id and size > 0 and entry > 0:
-            try:
-                trade = self.broker.get_closed_trade(deal_id)
-            except Exception as exc:  # noqa: BLE001
-                log.warning("%s kapanis kaydi okunamadi: %s", position.signal.ticker, exc)
-                trade = None
-            if trade is not None:
-                pnl = trade.pnl_account_ccy
-                # Hesap -> enstruman para birimi. Kur bilinmiyorsa
-                # cevirmek yerine bu kaynagi ATLA: yanlis kur, yanlis
-                # PnL demektir ve sessizdir.
-                rate = self._instrument_fx_rate(trade.currency)
-                if rate is not None:
-                    return entry + (pnl * rate) / (size * sign), "broker gerceklesen"
-                log.warning(
-                    "%s kapanis PnL'i %s biriminde ama kur bilinmiyor — atlandi",
-                    position.signal.ticker, trade.currency,
-                )
-
-        # 2) CANLI KOTASYON. Broker gecmisi vermediyse en yakin tahmin
-        #    budur; stop fiyatindan kiyasla cok daha iyidir.
-        info = self.instruments.get(position.signal.ticker)
-        if self.stream is not None and info is not None:
-            quote = self.stream.cache.get(info.epic)
-            if quote is not None and quote.bid and quote.ask:
-                return (quote.bid + quote.ask) / 2.0, "canli kotasyon (tahmin)"
-
-        # 3) HICBIR SEY BILINMIYOR. Giris fiyati yazilir, yani PnL sifir.
-        #    Uydurma bir kar ya da zarar yazmaktan durusttur ve islem
-        #    defterindeki kaynak etiketi bunu gorunur kilar.
-        return entry, "bilinmiyor (PnL sifir yazildi)"
-
-    def _instrument_fx_rate(self, account_currency: str) -> float | None:
-        """1 hesap birimi kac enstruman birimi eder.
-
-        `FxBridge` hesap para birimini zaten biliyor (broker baglanirken
-        `_refresh_account_currency` ile ayarlanir). Brokerin bildirdigi
-        para birimi ondan FARKLIYSA cevirmiyoruz: bu, hesap biriminin
-        degistigi ama koprunun haberdar olmadigi anlamina gelir ve o
-        durumda uydurma bir kur, uydurma bir PnL demektir.
-        """
-        instrument_ccy = self.config.capital.trading_currency
-        if account_currency and account_currency.upper() != self.fx.account_currency:
-            log.warning(
-                "brokerin bildirdigi para birimi (%s) kopruden (%s) farkli — cevrilmedi",
-                account_currency, self.fx.account_currency,
-            )
-            return None
-        try:
-            return self.fx.rate(instrument_ccy)
-        except Exception as exc:  # noqa: BLE001
-            log.debug("kur alinamadi (%s): %s", instrument_ccy, exc)
-            return None
-
-    def _portfolio_state(self, now: datetime) -> PortfolioState:
-        return self.paper.state.to_portfolio_state(
-            self.config, now, margin_rate_for=self.instruments.margin_rate_for
-        )
-
-    def _position_dicts(self) -> list[dict]:
-        out = []
-        for ticker, p in self.paper.state.positions.items():
-            out.append({
-                "ticker": ticker,
-                "direction": p.signal.direction.value,
-                "size": p.size,
-                "entry_price": p.entry_price,
-                "stop": p.stop,
-                "target": p.target,
-                "neden_calismali": p.signal.rationale.neden_calismali,
-                "neden_yanilmis_olurum": p.signal.rationale.neden_yanilmis_olurum,
-            })
-        return out
-
-    def _feed_age_seconds(self) -> float | None:
-        """Durum ekrani icin besleme yasi.
-
-        Akis varsa onun nabzi; yoksa (mock/backtest) tarama nabzi.
-        Hicbiri atmadiysa None — "bilinmiyor", sifir degil.
-        """
-        if self.stream is not None:
-            return self.stream.silence_seconds() if self.stream.heartbeat.last_message_at else None
-        return self.feed.silence_seconds() if self.feed.last_message_at else None
-
-    def status(self) -> SystemStatus:
-        return SystemStatus(
-            environment=self.config.environment.value,
-            broker=self.broker.name,
-            is_running=self._running,
-            kill_switch_engaged=self.kill.is_engaged,
-            is_paused=self.kill.is_paused,
-            market_open=self.calendar.is_open(),
-            equity=self.paper.state.equity,
-            peak_equity=self.paper.state.peak_equity,
-            open_positions=len(self.paper.state.positions),
-            trades_this_week=self.paper.state.trades_this_week,
-            # Canli akis varsa RAPORLANAN yas onun yasidir. Tarama
-            # nabzini gostermek, akis kopmusken "besleme taze" yazmak
-            # olurdu — durum ekraninin en yaniltici satiri.
-            feed_age_seconds=self._feed_age_seconds(),
-            last_reconcile_at=self.state.last_reconcile_at,
-            last_error=self.state.last_error,
-            uptime_seconds=REGISTRY.uptime_seconds,
-        )
-
-    def _pnl_report(self) -> str:
-        m = self.paper.metrics()
-        return (
-            f"PnL — islem {m.trade_count}, kazanma orani %{m.win_rate * 100:.0f}\n"
-            f"Ozkaynak: {m.initial_equity:.2f} $ -> {m.final_equity:.2f} $ "
-            f"(%{m.total_return_pct * 100:+.2f})\n"
-            f"Profit factor {m.profit_factor:.2f} | Maks drawdown %{m.max_drawdown_pct * 100:.2f}"
-        )
-
-    def _costs_report(self) -> str:
-        m = self.paper.metrics()
-        lines = [
-            f"Odenen spread: {m.total_spread_paid:.2f} $",
-            f"Toplam maliyet: {m.total_cost_paid:.2f} $",
-        ]
-        if abs(m.final_equity - m.initial_equity) > 1e-6:
-            share = m.total_spread_paid / abs(m.final_equity - m.initial_equity) * 100
-            lines.append(f"Spread / PnL: %{share:.0f}")
-        lines.append(self.cost_tracker.report())
-        return "\n".join(lines)
-
-    def _calibration_report(self) -> str:
-        c = evaluate_calibration(
-            self.paper.state.calibration_predictions,
-            self.paper.state.calibration_outcomes,
-            self.config.leverage.calibration_min_trades,
-        )
-        return c.summary() + (f"\n{c.lock_reason}" if c.lock_reason else "")
-
-    def _flatten(self) -> str:
-        results = self.orders.flatten_all()
-        for ticker in list(self.paper.state.positions):
-            try:
-                self.paper.close_position(ticker, "manual")
-            except Exception:  # noqa: BLE001 — brokerda acik kalan pozisyon tum akisi dusurmez
-                log.exception("%s flatten sonrasi yerel kapanis basarisiz", ticker)
-        kapanan = sum(1 for r in results if r.status is OrderStatus.FILLED)
-        msg = f"{kapanan} pozisyon piyasa emriyle kapatildi."
-        if kapanan < len(results):
-            msg += f" {len(results) - kapanan} pozisyon kapatilamadi/dogrulanamadi — brokeri kontrol et."
-        return msg
-
     # ------------------------------------------------------------------
     # Yasam dongusu
     # ------------------------------------------------------------------
-
-    def _on_kill(self, event) -> None:  # noqa: ANN001
-        """Kill switch tetiklendiginde Bolum 11.7'nin sirasi uygulanir."""
-        self.notifier.critical(f"KILL SWITCH: {event}")
-        try:
-            for order in self.broker.get_working_orders():
-                self.broker.cancel_order(order.broker_order_id)
-            basarisiz = []
-            for position in self.broker.get_positions():
-                result = self.broker.close_position(position.broker_deal_id)
-                if getattr(result, "status", None) is not OrderStatus.FILLED:
-                    basarisiz.append(
-                        f"{position.ticker}: {getattr(result, 'reject_reason', None) or 'dolmadi'}"
-                    )
-            if basarisiz:
-                self.notifier.critical(
-                    "kill switch: kapatilamayan pozisyon(lar) — brokeri MANUEL kontrol et: "
-                    + "; ".join(basarisiz)
-                )
-        except Exception:  # noqa: BLE001
-            log.exception("kill switch temizligi kismen basarisiz — MANUEL KONTROL GEREKLI")
-            self.notifier.critical(
-                "kill switch temizligi basarisiz — brokeri MANUEL kontrol et"
-            )
 
     def _write_heartbeat(self) -> None:
         try:

@@ -18,6 +18,8 @@ Commit messages in the history are written in Turkish; entries below are summari
 - mypy type-checks `src/core`, `src/risk` and `src/execution`; blocking in CI.
 
 ### Changed
+- `src/orchestrator.py` split (move-only) into mixins under `src/orchestration/` (reporting,
+  helpers, reconciliation, exits); `python -m src.orchestrator` and all public names unchanged.
 - `pyproject.toml`: full project metadata, coverage and mypy configuration, `requires-python >=3.12`.
 - Test dependencies moved from `requirements.txt` to `requirements-dev.txt`.
 - `docker-compose.yml`: services bind to 127.0.0.1 only; `POSTGRES_PASSWORD` is now required.
