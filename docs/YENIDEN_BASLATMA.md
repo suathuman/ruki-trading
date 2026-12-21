@@ -43,6 +43,7 @@ gözle doğrula. Yeniden başlatma süresince pozisyonları broker stopları kor
 |---|---|---|
 | `fix/live-data-guards` | Veritabanı okunamazsa veya mumlar 3 seanstan eskiyse **tek kritik alarm** ve yeni giriş yok; açık pozisyonların stop yönetimi sürer. Bozuk (NaN/negatif) canlı fiyatta kapanışa düşer. | Bu yeniden başlatmadan **önce** almanı öneririm: 3. adımda bayat veriye karşı ikinci bir emniyet olur. |
 | `fix/news-beta` | Haber puanlayıcı: "going concern" uyarısının **kaldırılması** artık iflas haberi sayılmıyor (önce -0.95 puan alıyordu). `rolling_beta` düzeltmesi (canlıda kullanılmıyor). | Bu yeniden başlatmayla birlikte alınabilir. |
+| `fix/realized-cost-persist` | Gerçekleşen kayma/maliyet kayıtları hiç yazılmıyordu (`costs.trade_id` boş olamıyordu, hata yutuluyordu). Yeni veritabanı geçişi `b7d3e5a91c42` ile alan boş olabilir. Ayrıca: insider stratejisi gelecek tarihli dosyalamayı reddeder. | Postgres açıldıktan sonra, botu yeniden başlatmadan önce: `.venv/bin/alembic upgrade head`. Geçiş yapılmazsa hiçbir şey bozulmaz, sadece kayıt yine yazılmaz. |
 | `fix/ws-keepalive` | WebSocket'e 25 sn'de bir ping: boş bağlantının 60 sn'de kopmasını önler. | Bu yeniden başlatma doğrulandıktan sonra, ayrı. |
 
 Almak için (botu yeniden başlatmadan hemen önce):
