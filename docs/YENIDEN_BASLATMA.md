@@ -8,6 +8,19 @@ Bu belge o yeniden başlatmayı güvenle yapmak içindir.
 **Ne zaman:** Piyasa kapalıyken; en iyisi Cumartesi. Hafta içi ABD seansı dışında
 da olur, ama açık pozisyonu olan bir sembolün seansı açıkken yapma.
 
+> **ÖNEMLİ (2026-12-21'de bulundu): Postgres yaklaşık 2026-10-20'den beri KAPALI.**
+> Docker çalışmıyor, `ruki-postgres` konteyneri ayakta değil. Bot günlük mumları
+> veritabanından okuyor; okuyamayınca her sembolü **sessizce** atlıyor (yalnız
+> debug log). Sonuç: 22 Ekim'den beri her tarama `740 sembol -> 0 aday`. Bot iki
+> aydır hiçbir şey görmüyor ve işlem yapmıyor. Gece bakımı da yeni veri
+> yazamıyor ("Günlük bakımda 4 adım düştü"). 19 Kasım'daki ESTC kapanışı işlem
+> defterine yazılamadı. O tarihten beri `reflect`, kalibrasyon ve vergi raporunda
+> boşluk var.
+>
+> **Bayat veri koruması yok:** Veritabanı açılırsa bot Ekim'de kalan mumlarla
+> hemen sinyal üretebilir. Bu yüzden aşağıdaki **sıra zorunludur**: önce duraklat,
+> sonra yeni koda geç, sonra veritabanını aç ve doldur, en son devam ettir.
+
 ---
 
 ## 0. Öncesi (5 dk)
@@ -22,8 +35,16 @@ ls data/control_state.json data/risk_state.json   # ikisi de henüz YOK (beklene
 
 Açık pozisyon varsa Capital.com platformunda **stopların brokerda durduğunu**
 gözle doğrula. Yeniden başlatma süresince pozisyonları broker stopları korur.
+(2026-12-19 açılışında bot brokerde açık pozisyon görmedi.)
 
-## 1. Yeniden başlat
+## 1. Önce duraklat (eski kod bunu okumaz; yeni kod ilk tick'ten itibaren uyar)
+
+```bash
+.venv/bin/python scripts/control.py --pause
+.venv/bin/python -m json.tool data/control_state.json   # operator_paused: true
+```
+
+## 2. Yeniden başlat (yeni koda geçiş)
 
 ```bash
 launchctl kickstart -k gui/$(id -u)/com.ruki.trader
@@ -38,8 +59,34 @@ Açılışta şunları görmelisin:
 - `kaldirac merdiveninin ... basamaklari ulasilamaz` uyarısı (0.45 ve 0.60
   basamakları). Bilgi amaçlıdır; davranış değişmez.
 - Açık pozisyon varsa `Yeniden baslatma: N pozisyon sahiplenildi`.
+- Duraklatma geçerli: yeni giriş yok.
 
-## 2. İlk tick'ten sonra (1–2 dk)
+## 3. Veritabanını aç ve doldur (bot duraklatılmışken)
+
+```bash
+open -a Docker                      # Docker Desktop açılana kadar bekle
+docker compose up -d postgres       # repo kökünde
+docker ps --format '{{.Names}} {{.Status}}'   # ruki-postgres ... (healthy)
+.venv/bin/python scripts/daily_maintenance.py # eksik mumları doldurur; saatler sürebilir
+```
+
+Mum tazeliğini kontrol et. Son günlük mum, son işlem gününe ait olmalı:
+
+```bash
+docker exec ruki-postgres psql -U ruki -d ruki -c \
+  "select max(ts) from candles where timeframe='1d';"
+```
+
+`logs/ruki.log`'da taramalar artık `-> 0 aday` yerine sıfırdan büyük aday
+göstermeli. Göstermiyorsa **devam ettirme**.
+
+## 4. Devam ettir
+
+```bash
+.venv/bin/python scripts/control.py --resume
+```
+
+## 5. İlk tick'ten sonra (1–2 dk)
 
 ```bash
 ls -la data/control_state.json data/risk_state.json   # ikisi de oluşmuş olmalı
@@ -51,7 +98,7 @@ ls -la data/control_state.json data/risk_state.json   # ikisi de oluşmuş olmal
 Bir dosya oluşmadıysa ya da okunamıyorsa bot yeni girişleri engeller ve bir
 kritik alarm yazar. Pozisyonları **kapatmaz**. Durumu `status.py --alerts` gösterir.
 
-## 3. İlk mutabakat: `upl` para birimi (açık pozisyon varsa)
+## 6. İlk mutabakat: `upl` para birimi (açık pozisyon varsa)
 
 Capital.com dokümanları pozisyondaki `upl` alanının hangi para biriminde
 olduğunu **belirtmiyor** (2026-12-21'de kontrol edildi). Kod bunun hesap para
@@ -66,7 +113,7 @@ Platformdaki "K/Z" değeri hangisine eşitse `upl` odur. **USD çıkarsa** risk
 kapıları açık zararı yaklaşık %15 büyük görür. Bu güvenli yönde bir hatadır,
 yine de bana bildir.
 
-## 4. İlk gerçek kapanış
+## 7. İlk gerçek kapanış
 
 Kod, kapanış onayını yalnızca `dealStatus` değeri `ACCEPTED` veya `DELETED`
 ise `FILLED` sayar. Capital.com dokümanları bu değerleri listelemiyor. Başka
@@ -74,7 +121,7 @@ bir yanıtta (boş, durumsuz, tanınmayan) sonuç `PENDING` olur ve pozisyon
 `get_positions` ile doğrulanır. Yani bilinmeyen yanıt güvenli tarafa düşer.
 Kontrol: ilk kapanışta `ruki.log`'da çift kayıt ya da "hayalet kapanış" yok.
 
-## 5. Kullanım değişiklikleri (yeniden başlatmadan sonra geçerli)
+## 8. Kullanım değişiklikleri (yeniden başlatmadan sonra geçerli)
 
 | Komut | Etki |
 |---|---|
@@ -119,7 +166,8 @@ Bilmen gerekenler:
   her döngüde ~30 sn boşta kalıyor. Önerilen düzeltme (ping'i ~30 sn'ye
   indirmek) canlı yol değişikliğidir; `fix/ws-keepalive` dalında hazır ve incelendi,
   bu yeniden başlatma doğrulandıktan **sonra** ayrı bir yeniden başlatmayla
-  yüklenecek. Başarı ölçütü: `grep -c "WS koptu" logs/ruki.log` günlük artışı
-  ~950'den belirgin biçimde düşmeli.
+  yüklenecek. Başarı ölçütü: 0–1 abonelikli boş bir dönemde (ör. hafta sonu)
+  `WS koptu` satırları 90 sn'de bir gelmemeli. Veritabanı açılınca abonelik
+  sayısı artacağından toplam sayıdaki düşüş tek başına kanıt değildir.
 - `logs/ruki.log` döndürülmüyor (~100 MB ve büyüyor).
 - Fiyatı çözülemeyen dolumda işlem kaydı kaymayı 0 gösterir.

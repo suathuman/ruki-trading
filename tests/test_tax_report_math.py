@@ -352,3 +352,21 @@ def test_backfill_kayitli_acilis_kuru_ezilmez_yalniz_eksik_dolar(db_session, mon
 
 def test_modul_sabiti_uyari_metni():
     assert "HUKUKI VEYA VERGI TAVSIYESI DEGILDIR" in tax.TaxReport(year=2026).render()
+
+
+def test_backfill_kur_tarihi_zurich_gunune_gore(db_session, monkeypatch):
+    """23:30 UTC (kis) = Zurich ertesi gun 00:30 -> kur ertesi gunun tarihiyle
+    aranir (eski davranis: UTC tarihi). Yaz (UTC+2) icin 22:30 UTC de kayar."""
+    fake = _FakeFx({})
+    monkeypatch.setattr("src.data.fx.FxRates", lambda: fake)
+    db_session.add(
+        _trade(
+            "late",
+            datetime(2026, 3, 1, 23, 30, tzinfo=UTC),
+            timestamp_open=datetime(2026, 7, 1, 22, 30, tzinfo=UTC),
+        )
+    )
+    db_session.commit()
+    backfill_fx_rates(db_session)
+    days = [c[0] for c in fake.calls]
+    assert days == [datetime(2026, 7, 2).date(), datetime(2026, 3, 2).date()]

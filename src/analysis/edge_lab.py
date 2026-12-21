@@ -422,7 +422,11 @@ def _surprise_extras(book, ticker: str, timestamp) -> dict:  # noqa: ANN001
         return {}
     day = pd.Timestamp(timestamp).date()
     # Son 3 gun icinde dosyalanmis bir surpriz var mi?
-    for offset in range(0, 4):
+    # offset 0 (ayni gun) KASITLI olarak yok: SEC `filed` tarihi saat tasimaz;
+    # seans sonrasi dosyalanan bir kazanc, o gunun acilisinda henuz kamuya
+    # acik degildi (lookahead). Kabul saati bilinmedigi icin muhafazakar:
+    # dosyalama ancak sonraki bar'da gorunur (days_since_filing >= 1).
+    for offset in range(1, 4):
         from datetime import timedelta
 
         candidate = book.nearest(ticker, day - timedelta(days=offset), window_days=0)

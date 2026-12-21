@@ -37,6 +37,17 @@ import pandas as pd
 from src.data.news.edgar_historical import ITEM_CATALOG, EventCalendar
 from src.utils.session_lookup import session_index
 
+SE_REL_TOL = 1e-12
+
+
+def _se_is_usable(se: float, mean: float) -> bool:
+    """Standart hata gercekten > 0 mi, yoksa float gurultusu mu?
+
+    Sabit bir seride std ~1e-17 cikar; `se > 0` bunu gecirip t ~ 1e16
+    uretir. Ortalamanin buyuklugune gore GORECELI esik kullanilir.
+    """
+    return bool(np.isfinite(se) and se > SE_REL_TOL * max(1.0, abs(mean)))
+
 
 @dataclass
 class EventWindow:
@@ -106,13 +117,25 @@ class EventStudyResult:
         arr = arr[np.isfinite(arr)]
         if len(arr) < 2:
             return {"mean": 0.0, "t_stat": 0.0, "hit_rate": 0.0, "n": len(arr)}
+        mean = float(arr.mean())
         se = arr.std(ddof=1) / np.sqrt(len(arr))
         return {
-            "mean": float(arr.mean()),
-            "t_stat": float(arr.mean() / se) if se > 0 else 0.0,
+            "mean": mean,
+            "t_stat": float(mean / se) if _se_is_usable(se, mean) else 0.0,
             "hit_rate": float((arr > 0).mean()),
             "n": len(arr),
         }
+
+    def _se(self, values: list[float]) -> float:
+        """Ortalamanin standart hatasi (sonlu degerler; <2 gozlemde 0)."""
+        arr = np.array(values, dtype=float)
+        arr = arr[np.isfinite(arr)]
+        if len(arr) < 2:
+            return 0.0
+        return float(arr.std(ddof=1) / np.sqrt(len(arr)))
+
+    def drift_se(self, days: int) -> float:
+        return self._se([w.drift(days) for w in self.windows])
 
     def event_day(self) -> dict:
         return self._stat([w.event_day_return for w in self.windows])
@@ -339,10 +362,12 @@ def compare_to_placebo(event: EventStudyResult, placebo: EventStudyResult, days:
     net = e["mean"] - p["mean"]
 
     # Iki ortalama arasindaki farkin t-istatistigi (Welch).
-    se_e = abs(e["mean"] / e["t_stat"]) if e["t_stat"] else 0.0
-    se_p = abs(p["mean"] / p["t_stat"]) if p["t_stat"] else 0.0
+    # SE gercek dagilimdan alinir (|mean/t| ile geri cikarmak, ortalama 0
+    # iken SE'yi sifira cokertir).
+    se_e = event.drift_se(days)
+    se_p = placebo.drift_se(days)
     se_diff = (se_e**2 + se_p**2) ** 0.5
-    t_diff = net / se_diff if se_diff > 0 else 0.0
+    t_diff = net / se_diff if _se_is_usable(se_diff, net) else 0.0
 
     verdict = (
         "OLAY ETKISI VAR" if abs(t_diff) > 2.0

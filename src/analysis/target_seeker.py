@@ -99,7 +99,7 @@ def sharpe_for_target(
     TARTISILAMAZ bir olcuttur.
     """
     if monthly_multiple <= 1.0:
-        return SharpeRequirement(monthly_multiple, monthly_multiple, 0.0, 0.0)
+        return SharpeRequirement(monthly_multiple, monthly_multiple**12, 0.0, 0.0)
 
     annual_growth = 12 * math.log(monthly_multiple)
     excess = max(annual_growth - risk_free, 0.0)

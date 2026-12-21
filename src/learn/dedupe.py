@@ -15,6 +15,7 @@ gereksiz yere yukseltir — yani gercek edge'leri de eler.
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass, field
 
 from src.learn.extract import HypothesisSpec
@@ -36,16 +37,36 @@ SYNONYM_GROUPS: dict[str, set[str]] = {
     "acilis araligi": {"acilis araligi kirilimi", "opening range breakout", "orb"},
 }
 
-# Kelime -> kanonik ad haritasi (tek seferde kurulur).
+_TR_FOLD = str.maketrans({
+    "ı": "i", "İ": "i", "ğ": "g", "Ğ": "g", "ş": "s", "Ş": "s",
+    "ç": "c", "Ç": "c", "ö": "o", "Ö": "o", "ü": "u", "Ü": "u",
+})
+
+
+def _fold(text: str) -> str:
+    """Kucuk harf + Turkce->ASCII katlama (ı/İ->i, ğ->g, ş->s, ç->c, ö->o, ü->u),
+    sonra NFKD ile birlestirici isaretler atilir. Hem girdiye hem alias'lara
+    uygulanir; boylece "Boğa Bayrağı" == "boga bayragi"."""
+    text = unicodedata.normalize("NFKD", (text or "").translate(_TR_FOLD).lower())
+    return "".join(ch for ch in text if not unicodedata.combining(ch))
+
+
+# Kelime -> kanonik ad haritasi (tek seferde kurulur; anahtarlar katlanmis).
 _CANONICAL_LOOKUP: dict[str, str] = {
-    alias: canonical for canonical, aliases in SYNONYM_GROUPS.items() for alias in aliases
+    _fold(alias): canonical for canonical, aliases in SYNONYM_GROUPS.items() for alias in aliases
 }
 
-# Alias'lar kelime siniri ile eslesir ("orb" -> "forbes"/"absorb" ile eslesmez).
-# `cleaned` zaten kucuk harf, noktalama yok, tek bosluk; \w unicode oldugundan
-# Turkce harfler de kelime parcasi sayilir. Uzun alias once denenir (deterministik).
+# Alias'in sonuna gelebilen KUCUK ek kumesi (katlanmis halde): Ingilizce coğul
+# (s, es), Turkce coğul (lar, ler), iyelik/belirtme (i, u, in, un) ve "-li/-lu"
+# ("momentumlu"). Bilerek kucuk tutuldu: her ek yeni bir yanlis pozitif yolu
+# acar; "orb" -> "forbes"/"absorb"/"sorbet" ONEK/ICERIK oldugundan eslesmez
+# (basta (?<!\w) zorunlu), "orbit" gibi eslesmeyen ekler de kabul edilmez.
+_SUFFIX = r"(?:es|s|lar|ler|lu|li|in|un|i|u)?"
+
+# Alias'lar kelime siniri ile eslesir. `cleaned` katlanmis, noktalamasiz, tek
+# bosluklu.
 _ALIAS_PATTERNS: list[tuple[re.Pattern[str], str]] = [
-    (re.compile(rf"(?<!\w){re.escape(alias)}(?!\w)"), canonical)
+    (re.compile(rf"(?<!\w){re.escape(alias)}{_SUFFIX}(?!\w)"), canonical)
     for alias, canonical in sorted(_CANONICAL_LOOKUP.items(), key=lambda kv: (-len(kv[0]), kv[0]))
 ]
 
@@ -112,11 +133,22 @@ def normalise_name(name: str) -> str:
     """Adi kanonik anahtara indirger."""
     cleaned = re.sub(r"[^\w\s]", " ", (name or "").lower())
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
-    if cleaned in _CANONICAL_LOOKUP:
-        return _CANONICAL_LOOKUP[cleaned]
-    for alias, canonical in _ALIAS_PATTERNS:
-        if alias.search(cleaned):
-            return canonical
+    folded = re.sub(r"\s+", " ", re.sub(r"[^\w\s]", " ", _fold(name or ""))).strip()
+    if folded in _CANONICAL_LOOKUP:
+        return _CANONICAL_LOOKUP[folded]
+    # Farkli gruplardan birden fazla alias eslesirse METINDE ILK GECEN kazanir;
+    # ayni konumda baslayanlar arasinda en uzunu (ornegin "opening range
+    # breakout" > "breakout" degil, zaten daha erken basladigi icin).
+    best: tuple[int, int, str] | None = None
+    for alias, canonical in _ALIAS_PATTERNS:  # uzun alias once -> esitlikte deterministik
+        m = alias.search(folded)
+        if m is None:
+            continue
+        cand = (m.start(), -(m.end() - m.start()), canonical)
+        if best is None or cand[:2] < best[:2]:
+            best = cand
+    if best is not None:
+        return best[2]
     tokens = [t for t in cleaned.split() if t not in _STOPWORDS]
     return " ".join(sorted(tokens)) or cleaned
 

@@ -210,11 +210,6 @@ def test_stat_filters_nonfinite_and_handles_degenerate():
     assert s._stat([0.5, 0.5, 0.5])["t_stat"] == 0.0  # exactly representable constants
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="BUG: src/analysis/event_study.py:112 (`se > 0`) lets float noise through: a "
-    "constant series [0.2]*3 gives t ~ 1e16 instead of 0",
-)
 def test_stat_constant_series_has_zero_t():
     assert EventStudyResult("x")._stat([0.2, 0.2, 0.2])["t_stat"] == 0.0
 
@@ -223,7 +218,10 @@ def _drift_study(n: int, drift: float, jitter: float = 0.001) -> EventStudyResul
     study = EventStudyResult("d", pre_days=1, post_days=5)
     for i in range(n):
         j = jitter * ((i % 5) - 2)
-        study.windows.append(_win([0, 0.03, drift + j, drift - j, drift, drift, drift, 0], 1, 6))
+        # Per-event scale so the 5-day drift genuinely varies across events: a
+        # constant drift is a zero-variance series whose t-stat is float noise.
+        d = drift * (1 + 0.1 * ((i % 5) - 2))
+        study.windows.append(_win([0, 0.03, d + j, d - j, d, d, d, 0], 1, 6))
     return study
 
 
@@ -290,12 +288,6 @@ def test_compare_to_placebo_welch_hand_computed():
     assert f"%{(e.mean() - p.mean()) * 100:+.3f}" in text
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="BUG: src/analysis/event_study.py:342-343 recovers the placebo standard error as "
-    "|mean/t|; when the placebo mean is exactly 0 the SE collapses to 0 although its "
-    "variance is non-zero, so the Welch t is inflated",
-)
 def test_compare_to_placebo_zero_placebo_mean_keeps_its_variance():
     ev, pl = EventStudyResult("e", 1, 2), EventStudyResult("p", 1, 2)
     ev_vals = [0.04, 0.06, 0.05, 0.07]

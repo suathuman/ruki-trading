@@ -7,6 +7,10 @@ Commit messages in the history are written in Turkish; entries below are summari
 ## [Unreleased]
 
 ### Added
+- Characterization tests for the data modules used by nightly maintenance (historical,
+  quality, EDGAR, XBRL facts, index history; 188 tests). Three strict xfails document live
+  data bugs held for a reviewed fix: a NaN tick or NaN OHLC passes the quality checks, and a
+  failed SEC ticker->CIK lookup is cached for the whole run.
 - Characterization tests for the research modules (edge_lab, pead, event_study,
   instrument_survey, target_seeker, feasibility, structure; 166 tests, 94-100% covered), with
   strict xfails documenting suspected research biases.
@@ -44,6 +48,16 @@ Commit messages in the history are written in Turkish; entries below are summari
   python-dotenv 1.2.2, streamlit 1.66.1, pillow 13.0.0. The audit job in CI is now blocking.
 
 ### Fixed
+- Hypothesis learning: synonym matching now folds Turkish characters and accepts common
+  inflection suffixes ("kırılım", "breakoutlar", "Boğa Bayrağı" map to their canonical setup);
+  when setups from different groups appear, the first one in the text wins.
+- Tax report: FX backfill picks the rate for the Zurich calendar day, matching the tax-year cut.
+- Research modules: PEAD long-short ignored the `min_per_decile` gate; constant series produced
+  t-stats around 1e16 from float noise (PEAD, event study); placebo comparison rebuilt the
+  placebo SE as |mean/t| (zero when the mean is zero); target seeker annualised shrinking
+  targets wrongly; edge_lab exposed an earnings filing at the open of its own (time-less)
+  filed date, a look-ahead. Research is now visible from the next bar, which is what live
+  trading sees in practice (filings arrive via the 23:30 Zurich maintenance run).
 - `requirements.txt`: pin `pyarrow==25.0.1`; the unpinned transitive pyarrow needs numpy>=2 and
   broke dashboard tables on fresh installs.
 - Tax report: the tax year was cut at UTC midnight while the report shows Zurich time; trades

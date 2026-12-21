@@ -657,13 +657,6 @@ def test_surprise_extras_never_shows_a_filing_dated_after_the_bar():
     assert _surprise_extras(book, "A", np.datetime64(date(2024, 5, 8))) == {}
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="BUG/RISK: src/analysis/edge_lab.py:425 (`range(0, 4)`) exposes a filing dated D to "
-    "the strategy at bar D's open (days_since_filing=0; earnings_drift.py:188 accepts 0) "
-    "although the SEC date has no time of day; an after-close filing makes the entry at D's "
-    "open trade on information that was not yet public",
-)
 def test_surprise_not_exposed_on_its_own_filing_date_bar_open():
     book = SurpriseBook()
     book.add_many([_surprise(date(2024, 5, 10))])

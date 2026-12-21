@@ -284,22 +284,10 @@ def test_pead_stat_filters_nonfinite_and_short():
     assert PeadResult._stat([0.5, 0.5, 0.5])["t"] == 0.0  # exactly representable constants
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="BUG: src/analysis/pead.py:100 (`se > 0`) lets float noise through: a constant "
-    "series [0.2]*3 has std ~1e-17, giving t ~ 1e16 instead of 0 (same code at "
-    "event_study.py:112 and pead.py:132)",
-)
 def test_pead_stat_constant_series_has_zero_t():
     assert PeadResult._stat([0.2, 0.2, 0.2])["t"] == 0.0
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="BUG: src/analysis/pead.py:105-130 long_short() recomputes top/bottom from raw "
-    "observations, so a top decile dropped by min_per_decile (n=3<4) still yields a "
-    "long-short t-stat; the sample-size gate is bypassed",
-)
 def test_long_short_respects_min_per_decile_gate(monkeypatch):
     frame = _install_series(monkeypatch, LINEAR)
     sues = [0.0] * 9 + [10.0] * 8 + [100.0, 101.0, 102.0]

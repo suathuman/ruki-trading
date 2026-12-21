@@ -53,6 +53,14 @@ def spec(isim, giris="enter long", cikis="exit", kt="public_blog", claim=None, g
         ("Donchian Kirilimi", "kirilim"),
         ("orb", "acilis araligi"),
         ("my pullback entry", "geri cekilme"),  # substring alias hit
+        ("breakouts", "kirilim"),
+        ("pullbacks", "geri cekilme"),
+        ("kırılım", "kirilim"),
+        ("Altın Kesişim", "hareketli ortalama kesisimi"),
+        ("Boğa Bayrağı", "boga bayragi"),
+        ("momentumlu", "momentum"),
+        ("breakoutlar", "kirilim"),
+        ("İLK ORB", "acilis araligi"),
     ],
 )
 def test_normalise_name_synonyms(name, key):
@@ -72,6 +80,21 @@ def test_normalise_name_empty_and_none():
 
 def test_normalise_name_alias_needs_word_boundary():
     assert normalise_name("forbes") != "acilis araligi"
+
+
+@pytest.mark.parametrize("name", ["forbes", "absorb", "sorbet", "orbit"])
+def test_normalise_name_orb_negatives(name):
+    assert normalise_name(name) == name
+
+
+def test_normalise_name_first_occurrence_wins_across_groups():
+    assert normalise_name("breakout pullback") == "kirilim"
+    assert normalise_name("pullback after breakout") == "geri cekilme"
+
+
+def test_normalise_name_longest_wins_at_same_position():
+    # "opening range breakout" must not collapse to the shorter "breakout"
+    assert normalise_name("opening range breakout") == "acilis araligi"
 
 
 def test_token_similarity_jaccard():

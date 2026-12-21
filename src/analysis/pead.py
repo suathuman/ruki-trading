@@ -33,7 +33,7 @@ from datetime import date
 import numpy as np
 import pandas as pd
 
-from src.analysis.event_study import compute_abnormal_returns
+from src.analysis.event_study import _se_is_usable, compute_abnormal_returns
 from src.utils.session_lookup import session_index as _session_index
 
 
@@ -94,10 +94,11 @@ class PeadResult:
         arr = arr[np.isfinite(arr)]
         if len(arr) < 2:
             return {"mean": 0.0, "t": 0.0, "hit": 0.0, "n": len(arr)}
+        mean = float(arr.mean())
         se = arr.std(ddof=1) / np.sqrt(len(arr))
         return {
-            "mean": float(arr.mean()),
-            "t": float(arr.mean() / se) if se > 0 else 0.0,
+            "mean": mean,
+            "t": float(mean / se) if _se_is_usable(se, mean) else 0.0,
             "hit": float((arr > 0).mean()),
             "n": len(arr),
         }
@@ -110,6 +111,11 @@ class PeadResult:
         donemde olculur.
         """
         if len(self.deciles) < 2:
+            return {"mean": 0.0, "t": 0.0, "n": 0}
+        # Ornek buyuklugu kapisi: min_per_decile nedeniyle dusurulen bir onluk
+        # ham gozlemlerden geri getirilemez.
+        kept = {d.decile for d in self.deciles}
+        if self.n_deciles not in kept or 1 not in kept:
             return {"mean": 0.0, "t": 0.0, "n": 0}
         top = [
             getattr(o, horizon)
@@ -129,7 +135,7 @@ class PeadResult:
         )
         return {
             "mean": float(diff),
-            "t": float(diff / se) if se > 0 else 0.0,
+            "t": float(diff / se) if _se_is_usable(se, float(diff)) else 0.0,
             "n": len(top) + len(bottom),
             "n_top": len(top),
             "n_bottom": len(bottom),

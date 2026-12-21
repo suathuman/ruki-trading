@@ -47,11 +47,6 @@ def test_sharpe_for_target_at_or_below_one_is_trivial():
     assert ts.sharpe_for_target(0.5).required_sharpe == 0.0
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="BUG: src/analysis/target_seeker.py:101-102 returns annual_multiple=monthly_multiple "
-    "for monthly_multiple<=1 (a 0.5x month is 0.5**12 annually, not 0.5)",
-)
 def test_sharpe_for_target_annual_multiple_for_shrinking_target():
     assert ts.sharpe_for_target(0.5).annual_multiple == pytest.approx(0.5**12)
 

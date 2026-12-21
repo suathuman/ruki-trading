@@ -262,7 +262,9 @@ def backfill_fx_rates(session, dry_run: bool = True) -> tuple[int, int]:  # noqa
 
     DIKKAT: bu bir TELAFI islemidir, normal yol degil. Kur ISLEM ANINDA
     kaydedilmelidir; burada doldurulan degerler gunluk cozunurluktedir
-    ve rapor bunu isaretlemez — bu yuzden `dry_run` varsayilan olarak
+    ve rapor bunu isaretlemez (sema'da kaynak/provenans alani yok; acilis
+    kuru kayitli, kapanis kuru doldurulmus satirlar karisik kaynakli olur)
+    — bu yuzden `dry_run` varsayilan olarak
     True'dur ve kullanan kisi ne yaptigini bilerek kapatmalidir.
 
     Returns:
@@ -286,8 +288,14 @@ def backfill_fx_rates(session, dry_run: bool = True) -> tuple[int, int]:  # noqa
     fx = FxRates()
     filled = 0
     for trade in missing:
-        open_rate = fx.get(trade.timestamp_open.date(), trade.currency or "USD", "CHF")
-        close_rate = fx.get(trade.timestamp_close.date(), trade.currency or "USD", "CHF")
+        # Kur tarihi Zurich yerel gunune gore secilir (vergi yili siniri ve
+        # gosterim ile ayni saat dilimi); UTC tarihi gece yarisi civarinda
+        # bir gun kayar (UTCDateTime sutunu aware UTC dondurur).
+        ccy = trade.currency or "USD"
+        open_day = ensure_utc(trade.timestamp_open).astimezone(DISPLAY_TZ).date()
+        close_day = ensure_utc(trade.timestamp_close).astimezone(DISPLAY_TZ).date()
+        open_rate = fx.get(open_day, ccy, "CHF")
+        close_rate = fx.get(close_day, ccy, "CHF")
         if open_rate is None or close_rate is None:
             continue
         if not dry_run:
