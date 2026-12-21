@@ -7,6 +7,10 @@ Commit messages in the history are written in Turkish; entries below are summari
 ## [Unreleased]
 
 ### Added
+- Characterization tests for live modules: paper engine (79% -> 99%), relative strength,
+  news scorer and wire parser (130 tests). Strict xfails document two live bugs held for a
+  reviewed fix: `rolling_beta` mixes ddof (beta ~1.7% too high) and "removes going concern
+  language" scores as bankruptcy news.
 - Characterization tests for the data modules used by nightly maintenance (historical,
   quality, EDGAR, XBRL facts, index history; 188 tests). Three strict xfails document live
   data bugs held for a reviewed fix: a NaN tick or NaN OHLC passes the quality checks, and a
