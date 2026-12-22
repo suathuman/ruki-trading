@@ -21,6 +21,16 @@ da olur, ama açık pozisyonu olan bir sembolün seansı açıkken yapma.
 > hemen sinyal üretebilir. Bu yüzden aşağıdaki **sıra zorunludur**: önce duraklat,
 > sonra yeni koda geç, sonra veritabanını aç ve doldur, en son devam ettir.
 
+> **ÖNEMLİ (2026-12-22'de bulundu): tek bir geçici 5xx kill switch'i tetikliyor.**
+> Mutabakat `GET /positions`'tan 500/504 alınca hiç beklemeden kill switch devreye
+> giriyor ve temizlik **tüm pozisyonları piyasa fiyatından kapatmaya** çalışıyor.
+> Loglarda gerçek olay var: 2026-09-09 10:01 ve 2026-11-04 22:20'de ilk tetikleme
+> tek bir 504'ten. 09-21, 10-08 ve 11-28'de yine 504/500 var ama kill switch zaten
+> devredeydi. İki tetiklemede de temizlik sunucuya ulaşamadığı için başarısız oldu,
+> yani logda gerçek bir tasfiye görünmüyor. Açık pozisyon varken bu risk sürüyor.
+> Düzeltme ayrı ve isteğe bağlı bir dalda (aşağıdaki tabloda `fix/reconcile-tolerance`),
+> çünkü bir güvenlik tetiğini gevşetiyor; karar senin.
+
 ---
 
 ## 0. Öncesi (5 dk)
@@ -46,26 +56,31 @@ gözle doğrula. Yeniden başlatma süresince pozisyonları broker stopları kor
 | `fix/realized-cost-persist` | Gerçekleşen kayma/maliyet kayıtları hiç yazılmıyordu (`costs.trade_id` boş olamıyordu, hata yutuluyordu). Yeni veritabanı geçişi `b7d3e5a91c42` ile alan boş olabilir. Ayrıca: insider stratejisi gelecek tarihli dosyalamayı reddeder. | Postgres açıldıktan sonra, botu yeniden başlatmadan önce: `.venv/bin/alembic upgrade head`. Geçiş yapılmazsa hiçbir şey bozulmaz, sadece kayıt yine yazılmaz. |
 | `fix/alpaca-update-stop` | Alpaca'da takip stopu güncellemesi hiç çalışmıyordu (yanlış parametre). Capital.com'u etkilemez. | İsteğe bağlı. |
 | `fix/strategy-guards` | Strateji giriş korumaları: NaN haber skoru veya sırası sinyal üretmez; ATR çok büyükken stop/hedef ≤ 0 olacaksa strateji hata atmak yerine çekimser kalır; insider_cluster KRİZ'de sinyal üretmez (toplayıcı zaten sıfırlıyordu, canlı sonuç değişmez); NaN/sonsuz döviz kuru reddedilir; bozuk zaman damgası WS oturumunu düşürmez. Loki: MERGE. | Normal girdilerde davranış aynı. İsteğe bağlı ama önerilir. |
-| `fix/pandas-pct-change` | pandas'ın kaldırılacak örtük `fill_method='pad'` varsayılanı, aynı sonucu veren açık yazımla değiştirildi (eşdeğerlik testle sabitlendi). pandas 3'e geçişte getiri hesaplarının sessizce değişmesini önler. Loki: MERGE. | Davranış aynı. Tek başına alınırsa `fix/live-data-guards` ile `quality.py`'de çakışır; `restart-batch`'te çözüldü. |
+| `fix/pandas-pct-change` | pandas'ın kaldırılacak örtük `fill_method='pad'` varsayılanı, aynı sonucu veren açık yazımla değiştirildi (eşdeğerlik testle sabitlendi). pandas 3'e geçişte getiri hesaplarının sessizce değişmesini önler. Loki: MERGE. | Davranış aynı. Tek başına alınırsa `fix/live-data-guards` ile `quality.py`'de çakışır; paket dallarında çözüldü. |
 | `fix/alerts-nan-guards` | Alarm defterinde tek bir bozuk (nesne olmayan) satır sonraki tüm alarmları, kill switch kritikleri dahil, kırabiliyordu; artık atlanıyor ve defter yeniden yazılırken okunamayan satırlar **silinmiyor**. Risk motoru sonlu olmayan (NaN/sonsuz) giriş fiyatı, kur, marj oranı veya özkaynakla asla ONAY vermez, operatöre uyarı gider. Kaydı kaybolmuş SHORT pozisyon ya da kâra taşınmış takip stoplu pozisyon artık açılışı çökertmez. Loki: MERGE (istenen düzeltmeler yapıldı). | Önerilir; yalnızca işlemi azaltabilir. |
 | `fix/correlation-gate` | Korelasyon kapısını canlıya bağlar (yukarıdaki "Karar bekleyen" bölümü). Loki: MERGE. | **Senin kararın.** Yalnızca işlemi azaltır. |
 | `fix/halt-spread-gates` | Risk motorunun iki ölü kapısını bağlar: aracı sembolü SUSPENDED/DELISTED/OFFLINE işaretlediyse giriş yok; canlı spread (ask−bid)/mid **%0.6'yı** (maliyet modelindeki tipik %0.2'nin 3 katı) aşarsa giriş yok. Bilinmeyen durumda kapı atlanır. Loki: MERGE. | **Senin kararın.** Normal spreadi %0.6'nın üstünde olan ince semboller her zaman veto edilir; önce `data/spreads.jsonl`'e bak. |
 | `fix/ws-keepalive` | WebSocket'e 25 sn'de bir ping: boş bağlantının 60 sn'de kopmasını önler. | Bu yeniden başlatma doğrulandıktan sonra, ayrı. |
 
-Bekleyen dalların hepsi (korelasyon dahil) `restart-batch` dalında `main` üzerine birlikte birleştirildi ve çakışmasız
-doğrulandı (son doğrulama: 3404 test geçti; kalan 1 beklenen hata takvim saat dilimi, bilinçli olarak açık; ruff ve mypy temiz, `--help` çalışıyor). En az `fix/live-data-guards`
-alınmalı; diğerleri isteğe bağlı. WebSocket düzeltmesinin etkisini ayrı ölçmek istersen
-`fix/ws-keepalive`'ı sonraya bırak.
+Bekleyen dallar `main` üzerine iki hazır pakette birleştirildi. İkisi de ayrı ayrı doğrulandı
+(ruff ve mypy temiz, `python -m src.orchestrator --help` çalışıyor):
 
-Spread/halt kapısını istemezsen: `git switch restart-batch && git revert -m 1 a468f5c`
+| Paket dalı | İçerik | Test |
+|---|---|---|
+| `yb-duzeltmeler` | Yalnızca düzeltmeler: live-data-guards, news-beta, realized-cost-persist, ws-keepalive, alpaca-update-stop, strategy-guards, pandas-pct-change, alerts-nan-guards. **Önerilen.** | 3379 geçti, 2 bilinçli açık beklenen hata (korelasyon, takvim saat dilimi) |
+| `yb-kapilar` | `yb-duzeltmeler` + `fix/correlation-gate` + `fix/halt-spread-gates` (kapılar istenirse) | 3404 geçti, 1 bilinçli açık beklenen hata |
 
-Korelasyon kapısını **istemezsen** `restart-batch`'ten çıkarmak için (dosya silmez, geri alma
-commit'i ekler): `git switch restart-batch && git revert -m 1 f30acd0`
+Birleştirme **çakışmasız değildi**: `src/data/quality.py` (live-data-guards ↔ pandas-pct-change),
+`src/orchestrator.py` ve `tests/test_orchestrator_characterization.py` (correlation ↔ halt-spread)
+elle çözüldü; bu çözümler ve inceleme sonrası yapılan ek değişiklikler ayrıca Loki'ye incelettirildi (sonuç: bkz. sabah raporu). Dalları tek tek
+almak bu çakışmalara yeniden girer; paket dalını kullan. Eski `restart-batch` dalı silinmedi, kodu
+`yb-kapilar` ile aynıdır.
 
-Almak için (botu yeniden başlatmadan hemen önce):
+Almak için (bot `--pause` ile duraklatıldıktan sonra, yeniden başlatmadan hemen önce):
 
 ```bash
-git merge --no-ff fix/live-data-guards
+git status                       # çalışma ağacı temiz olmalı (data/ dışında)
+git merge --no-ff yb-duzeltmeler # ya da kapılar isteniyorsa: yb-kapilar
 .venv/bin/python -m pytest -m "not network" -q
 ```
 
