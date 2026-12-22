@@ -47,6 +47,23 @@ Açık pozisyon varsa Capital.com platformunda **stopların brokerda durduğunu*
 gözle doğrula. Yeniden başlatma süresince pozisyonları broker stopları korur.
 (2026-12-19 açılışında bot brokerde açık pozisyon görmedi.)
 
+## Tam paket denemesi v3: `deneme-yb-tum-v3` (22.12, senin kararın)
+
+`deneme-yb-tum-v2` + bu oturumda Loki'den MERGE alan 4 düzeltme: `fix/killstate-write-loud` (L029),
+`fix/stream-unknown-msg` (L046 WS), `fix/equity-drift-alarm` (L034, yalnız gözlem),
+`fix/inflight-lost-confirm` (L004). 3891 test geçti, 0 hata; ruff ve mypy temiz. Birleşik dal
+Loki'ye göre "paket hazır" (güvenlik engeli yok, açılışta alarm zinciri yok).
+v2'ye göre ilk açılışta ek olarak beklenenler:
+- Kritik `Ozkaynak kaymasi`: ilk temiz mutabakattan sonraki tick'te, demo bakiyesi yerel
+  özkaynaktan %2'den fazla farklıysa (büyük olasılıkla — bkz. `fix/equity-drift-alarm` satırı).
+  Bilinen config/broker farkıdır; hiçbir şeyi değiştirmez.
+- Bilgi/uyarı: "WS yeni bilinmeyen mesaj turu …" (ilk kez görülen her mesaj tipi için bir kez,
+  gizli anahtarlar maskeli), dakikada >5 ise 10 dk'da bir uyarı. Kritik değil.
+- `KILL DISKE YAZILMADI`, `dogrulanamayan dolum adayi`, `olasi kayip emir` yalnız gerçek disk
+  hatasında / uçuşta emir varken çıkar; normal açılışta çıkmaz.
+- Doğrulanmış kimlikle sahiplenilen geç dolum, mutabakatın hayalet duraklatmasını kendiliğinden
+  kaldırmaz: `--resume` gerekir.
+
 ## Tam paket denemesi: `deneme-yb-tum-v2` (22.12, senin kararın)
 
 `yb-duzeltmeler` + bugün incelenen 9 bekleyen düzeltmenin hepsi tek dalda:
