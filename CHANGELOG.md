@@ -7,6 +7,12 @@ Commit messages in the history are written in Turkish; entries below are summari
 ## [Unreleased]
 
 ### Added
+- Characterization tests for time utilities (DST), venue hours, core types, earnings blackout,
+  every risk-engine veto, reflect snapshot/rationale, monitoring metrics/alerts/status,
+  Alpaca news and the gap study (526 tests; 11 of 12 modules at 100%). Strict xfails
+  document: the correlation gate is never fed live (decision pending), a non-object JSON
+  line can block the alert log, NaN inputs can reach the risk engine, the gap study uses
+  summer-time session minutes year-round and samples placebo days with replacement.
 - Characterization tests for all eight strategies, calibration, FX bridge, insider data and the
   stream parser (368 tests; strategies 98-100%). Twelve strict xfails document missing input
   guards (NaN scores/ranks that fire signals, high-ATR stops that raise instead of abstaining,
