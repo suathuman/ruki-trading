@@ -7,6 +7,11 @@ Commit messages in the history are written in Turkish; entries below are summari
 ## [Unreleased]
 
 ### Added
+- Characterization tests for all eight strategies, calibration, FX bridge, insider data and the
+  stream parser (368 tests; strategies 98-100%). Twelve strict xfails document missing input
+  guards (NaN scores/ranks that fire signals, high-ATR stops that raise instead of abstaining,
+  insider-cluster ignoring its regime, non-finite FX rates, timestamp overflow); a fix is held
+  for the next restart.
 - `scripts/status.py` shows the control and risk state files (kill switch, operator pause,
   pending peak rebase, equity/peak/drawdown), read-only; `.env` is loaded in `main()`.
 - Characterization tests for the aggregator, order manager, regime, risk state store, venues
