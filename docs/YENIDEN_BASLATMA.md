@@ -61,6 +61,7 @@ gözle doğrula. Yeniden başlatma süresince pozisyonları broker stopları kor
 | `fix/correlation-gate` | Korelasyon kapısını canlıya bağlar (yukarıdaki "Karar bekleyen" bölümü). Loki: MERGE. | **Senin kararın.** Yalnızca işlemi azaltır. |
 | `fix/halt-spread-gates` | Risk motorunun iki ölü kapısını bağlar: aracı sembolü SUSPENDED/DELISTED/OFFLINE işaretlediyse giriş yok; canlı spread (ask−bid)/mid **%0.6'yı** (maliyet modelindeki tipik %0.2'nin 3 katı) aşarsa giriş yok. Bilinmeyen durumda kapı atlanır. Loki: MERGE. | **Senin kararın.** Normal spreadi %0.6'nın üstünde olan ince semboller her zaman veto edilir; önce `data/spreads.jsonl`'e bak. |
 | `fix/closed-trade-lookback` | Kapanmış işlemin gerçek kâr/zararı artık son 7 günden aranıyor (önce yalnız son 10 dakika: kesinti/yeniden başlatma sonrası kapanışlar canlı fiyattan tahminle yazılıyordu). 429/5xx'te hemen tekrar denemez. Loki: MERGE (iki tur). | İki pakette de var. |
+| `fix/fx-last-known` | Kur alınamazsa kâr/zarar artık sessizce 1.0 (USD=CHF) ile yazılmıyor: son bilinen kur kullanılıyor; hiç yoksa sayaç + tek kritik uyarı. Loki: MERGE. | İki pakette de var. |
 | `fix/reconcile-tolerance` | Mutabakat okuma hatası (5xx/zaman aşımı): 1. ve 2. ardışık hatada yalnızca yeni girişler durur ve tek uyarı gider; 3. ardışık hatada (60 sn aralıkla yaklaşık 2 dk) kill switch eskisi gibi devreye girer. Kill temizliği artık bir kapatma hata verince diğerlerini atlamıyor. Operatör duraklatması ve kill asla otomatik kalkmaz. Loki: MERGE. | **Senin kararın** (güvenlik tetiğini gevşetir). Paketin üstüne ayrıca: `git merge --no-ff fix/reconcile-tolerance` (iki paketle de çakışmasız, testler yeşil). |
 | `fix/ws-keepalive` | WebSocket'e 25 sn'de bir ping: boş bağlantının 60 sn'de kopmasını önler. | Bu yeniden başlatma doğrulandıktan sonra, ayrı. |
 
@@ -69,8 +70,8 @@ Bekleyen dallar `main` üzerine iki hazır pakette birleştirildi. İkisi de ayr
 
 | Paket dalı | İçerik | Test |
 |---|---|---|
-| `yb-duzeltmeler` | Yalnızca düzeltmeler: live-data-guards, news-beta, realized-cost-persist, ws-keepalive, alpaca-update-stop, strategy-guards, pandas-pct-change, alerts-nan-guards. **Önerilen.** | 3392 geçti, 2 bilinçli açık beklenen hata (korelasyon, takvim saat dilimi) |
-| `yb-kapilar` | `yb-duzeltmeler` + `fix/correlation-gate` + `fix/halt-spread-gates` (kapılar istenirse) | 3417 geçti, 1 bilinçli açık beklenen hata |
+| `yb-duzeltmeler` | Yalnızca düzeltmeler: live-data-guards, news-beta, realized-cost-persist, ws-keepalive, alpaca-update-stop, strategy-guards, pandas-pct-change, alerts-nan-guards. **Önerilen.** | 3394 geçti, 2 bilinçli açık beklenen hata (korelasyon, takvim saat dilimi) |
+| `yb-kapilar` | `yb-duzeltmeler` + `fix/correlation-gate` + `fix/halt-spread-gates` (kapılar istenirse) | 3419 geçti, 1 bilinçli açık beklenen hata |
 
 Birleştirme **çakışmasız değildi**: `src/data/quality.py` (live-data-guards ↔ pandas-pct-change),
 `src/orchestrator.py` ve `tests/test_orchestrator_characterization.py` (correlation ↔ halt-spread)
@@ -259,7 +260,11 @@ Bilmen gerekenler:
     sahiplenilmiyor; mutabakat her dakika duraklatır, pozisyon yönetilmez.
   - `/flatten` gerçek dolum fiyatını atıp tahmini fiyat yazıyor; aracıda kapanan
     pozisyonda çıkış sebebi "time" olarak yanlış etiketlenebiliyor; köprü (bracket)
-    çıkışlarında finansman maliyeti iki kez düşülüyor.
+    çıkışlarında finansman maliyeti iki kez düşülüyor olabilir (aşağıya bkz.).
+  - Köprü çıkışlarında finansman iki kez düşülüyor olabilir. Düzeltme (`fix/ledger-fx-financing`
+    B kısmı) Loki'den **DO NOT MERGE** aldı: Capital'in gecelik swap'ı TRADE tutarına mı katıyor,
+    ayrı SWAP satırı mı yazıyor, ölçülmedi. Önce en az 2 gece tutulmuş bir pozisyonun
+    `/history/transactions` kayıtlarına bakılmalı.
   - Takip stopu güncellemesi aracıda doğrulanmıyor (PUT gövdesinde `profitLevel` yok;
     Capital dokümanı eksik alanın korunup korunmadığını söylemiyor).
 - Fiyatı çözülemeyen dolumda işlem kaydı kaymayı 0 gösterir.
