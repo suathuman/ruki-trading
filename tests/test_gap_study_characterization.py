@@ -316,8 +316,9 @@ class TestBuildGapEvents:
         assert e.day5_pct == pytest.approx(df.close[i + 5] / df.close[i + 1] - 1)
         assert e.volume_ratio == pytest.approx(1.0)
 
+    # frame() Ocak (EST, UTC-5): 15:00 ET = 20:00 UTC. 00:00 UTC = onceki gun 19:00 ET.
     @pytest.mark.parametrize(
-        "hour, kept", [(18, False), (19, True), (20, True), (23, True), (0, False)]
+        "hour, kept", [(18, False), (19, False), (20, True), (23, True), (0, True)]
     )
     def test_after_hours_threshold_is_hour_based_and_inclusive(self, hour, kept):
         df = frame()
@@ -329,9 +330,17 @@ class TestBuildGapEvents:
 
     def test_custom_threshold(self):
         df = frame()
-        c = cal(filing(day_of(df, 30), 16))
+        c = cal(filing(day_of(df, 30), 16))  # 16 UTC = 11 ET (kis)
         assert build_gap_events(c, {"T": df}) == []
-        assert len(build_gap_events(c, {"T": df}, after_hours_from_utc_hour=16)) == 1
+        assert len(build_gap_events(c, {"T": df}, after_hours_from_et_hour=11)) == 1
+        # Eski parametre yaz-esdegeri cevrilir (UTC-4): 15 -> 11 ET.
+        assert len(build_gap_events(c, {"T": df}, after_hours_from_utc_hour=15)) == 1
+
+    def test_summer_threshold_unchanged(self):
+        # Temmuz (EDT, UTC-4): 19:00 UTC = 15:00 ET -> eskisi gibi dahil; 18:59 haric.
+        df = frame(start=datetime(2026, 6, 1, tzinfo=UTC))
+        assert len(build_gap_events(cal(filing(day_of(df, 30), 19)), {"T": df})) == 1
+        assert build_gap_events(cal(filing(day_of(df, 30), 18, 59)), {"T": df}) == []
 
     def test_latest_filing_of_the_day_decides(self):
         df = frame()

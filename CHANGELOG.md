@@ -78,6 +78,9 @@ Commit messages in the history are written in Turkish; entries below are summari
 - Gap study classifies filings by US/Eastern session time (winter filings were misclassified)
   and draws distinct placebo days (duplicates inflated n and t). Re-run published gap-study
   numbers. Alpaca news paging is bounded at 50 pages.
+- Intraday gap study buckets bars by US/Eastern session (winter sessions were shifted an
+  hour); both gap studies use a 15:00 ET after-hours threshold instead of 19:00 UTC.
+  Re-run any winter-period results.
 - Hypothesis learning: synonym matching now folds Turkish characters and accepts common
   inflection suffixes ("kırılım", "breakoutlar", "Boğa Bayrağı" map to their canonical setup);
   when setups from different groups appear, the first one in the text wins.

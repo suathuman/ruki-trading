@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
 import pytest
 
 from src.analysis.intraday_gap import (
-    SESSION_OPEN_MIN,
     IntradayGapEvent,
     IntradayGapResult,
     build_intraday_events,
@@ -18,6 +18,8 @@ from src.analysis.intraday_gap import (
 )
 from src.data.news.edgar_historical import EventCalendar, Filing
 from src.utils.timeutils import UTC
+
+_SUMMER_OPEN_UTC_MIN = 13 * 60 + 30  # EDT: 09:30 ET = 13:30 UTC
 
 
 def _intraday(days: int = 10, bars_per_day: int = 26, seed: int = 2) -> pd.DataFrame:
@@ -31,7 +33,7 @@ def _intraday(days: int = 10, bars_per_day: int = 26, seed: int = 2) -> pd.DataF
             continue
         price *= 1 + rng.normal(0, 0.01)  # gece boslugu
         for b in range(bars_per_day):
-            minute = SESSION_OPEN_MIN + b * 15
+            minute = _SUMMER_OPEN_UTC_MIN + b * 15
             price *= 1 + rng.normal(0.0002, 0.002)
             rows.append({
                 "ts": datetime(day.year, day.month, day.day, minute // 60, minute % 60, tzinfo=UTC),
@@ -182,3 +184,128 @@ def test_karsilastirma_ters_etkiyi_ayirir():
     weak = result(0.0, 400, 2)
     assert "ISLENEBILIR OLAY ETKISI" in compare(strong, weak, 15)
     assert "TERS ETKI" in compare(weak, strong, 15)
+
+
+# --- DST / ET seans (kis EST = 14:30-21:00 UTC) ----------------------------
+
+_ET = ZoneInfo("America/New_York")
+
+
+def _et_bars(days: list[date], bars_per_day: int = 26, start_et: tuple[int, int] = (9, 30),
+             seed: int = 5) -> pd.DataFrame:
+    """15dk mumlar; ET yerel saatinden UTC'ye cevrilir (DST-dogru)."""
+    rng = np.random.default_rng(seed)
+    rows = []
+    price = 100.0
+    for day in days:
+        price *= 1 + rng.normal(0, 0.01)
+        first = datetime(day.year, day.month, day.day, *start_et, tzinfo=_ET)
+        for b in range(bars_per_day):
+            price *= 1 + rng.normal(0.0002, 0.002)
+            rows.append({
+                "ts": (first + timedelta(minutes=15 * b)).astimezone(UTC),
+                "open": price * 0.999, "high": price * 1.002,
+                "low": price * 0.998, "close": price, "volume": 1e5,
+            })
+    return pd.DataFrame(rows)
+
+
+def test_kis_seansinin_ilk_mumu_14_30_utc_acilistir():
+    bars = _et_bars([date(2026, 1, 14), date(2026, 1, 15), date(2026, 1, 16)])
+    # Ek: 13:45 UTC = 08:45 ET piyasa oncesi mum, seansa GIRMEMELI.
+    pre = pd.DataFrame([{
+        "ts": datetime(2026, 1, 15, 13, 45, tzinfo=UTC),
+        "open": 1.0, "high": 1.0, "low": 1.0, "close": 1.0, "volume": 1.0,
+    }])
+    bars = pd.concat([bars, pre], ignore_index=True)
+    daily = _daily(bars)
+    calendar = EventCalendar()
+    calendar.add(_filing(date(2026, 1, 14), hour=21))  # 16:00 ET
+
+    events = build_intraday_events(calendar, {"TEST": bars}, {"TEST": daily})
+    assert len(events) == 1
+    ev = events[0]
+    assert ev.session_date == date(2026, 1, 15)
+    # 26 mum, tamami seans icinde; ilk mum 15. dakikada bitiyor, son 390.
+    assert len(ev.bar_minutes) == 26
+    assert ev.bar_minutes[0] == 15
+    assert ev.bar_minutes[-1] == 390
+    # Gap, 08:45 ET mumundan (open=1.0) degil 09:30 ET acilisindan hesaplanmali.
+    assert abs(ev.gap_pct) < 0.2
+
+
+def test_kis_seans_disi_mumlar_filtrelenir():
+    day = date(2026, 1, 15)
+    bars = _et_bars([day], bars_per_day=30, start_et=(9, 15))  # 09:15..16:30 ET
+    ts_et = pd.to_datetime(bars["ts"], utc=True).dt.tz_convert(_ET)
+    inside = ((ts_et.dt.hour * 60 + ts_et.dt.minute) >= 570) & (
+        (ts_et.dt.hour * 60 + ts_et.dt.minute) < 960
+    )
+    placebo = build_placebo_intraday(
+        {"TEST": bars}, {"TEST": _daily(_et_bars([date(2026, 1, 14), day]))},
+        n_per_symbol=5,
+    )
+    assert len(placebo) == 1
+    assert len(placebo[0].bar_minutes) == int(inside.sum()) == 26
+
+
+def test_kis_kapanis_sonrasi_esigi_et_saatine_gore():
+    """20:30 UTC = 15:30 ET kis -> kapanis sonrasi (esik 15:00 ET).
+    19:30 UTC = 14:30 ET kis -> seans ici, DAHIL EDILMEMELI (eski kod dahil ederdi)."""
+    days = [date(2026, 1, 13), date(2026, 1, 14), date(2026, 1, 15)]
+    bars = _et_bars(days)
+    daily = _daily(bars)
+
+    cal_in = EventCalendar()
+    cal_in.add(Filing(
+        ticker="TEST", cik="1", form="8-K", filing_date=days[1], accession="x",
+        items=("2.02",), acceptance_datetime=datetime(2026, 1, 14, 19, 30, tzinfo=UTC),
+    ))
+    assert build_intraday_events(cal_in, {"TEST": bars}, {"TEST": daily}) == []
+
+    cal_out = EventCalendar()
+    cal_out.add(Filing(
+        ticker="TEST", cik="1", form="8-K", filing_date=days[1], accession="y",
+        items=("2.02",), acceptance_datetime=datetime(2026, 1, 14, 20, 30, tzinfo=UTC),
+    ))
+    events = build_intraday_events(cal_out, {"TEST": bars}, {"TEST": daily})
+    assert [e.session_date for e in events] == [days[2]]
+
+
+def test_dst_gecis_haftasi_her_gun_tam_seans():
+    # ABD DST 2026-03-08'de basliyor (Pzt 9 Mart ilk EDT seansi).
+    days = [date(2026, 3, 4), date(2026, 3, 5), date(2026, 3, 6),
+            date(2026, 3, 9), date(2026, 3, 10)]
+    bars = _et_bars(days)
+    daily = _daily(bars)
+    # Gecis oncesi/sonrasi UTC acilis saati farkli olmali (test gecerliligi).
+    first_utc = {d: g["ts"].min().hour for d, g in bars.groupby(pd.to_datetime(bars["ts"]).dt.date)}
+    assert first_utc[date(2026, 3, 6)] == 14 and first_utc[date(2026, 3, 9)] == 13
+
+    calendar = EventCalendar()
+    for d in days[:-1]:
+        # 16:30 ET dosyalama (UTC saati DST'ye gore degisir).
+        et = datetime(d.year, d.month, d.day, 16, 30, tzinfo=_ET).astimezone(UTC)
+        calendar.add(Filing(
+            ticker="TEST", cik="1", form="8-K", filing_date=d, accession=f"a{d}",
+            items=("2.02",), acceptance_datetime=et,
+        ))
+    events = build_intraday_events(calendar, {"TEST": bars}, {"TEST": daily})
+    assert sorted(e.session_date for e in events) == days[1:]
+    assert all(len(e.bar_minutes) == 26 and e.bar_minutes[0] == 15 for e in events)
+
+
+def test_yaz_sonucu_degismez_ve_eski_utc_parametresi_calisir():
+    bars = _intraday()  # 13:30 UTC temelli temmuz seansi
+    daily = _daily(bars)
+    days = sorted(pd.to_datetime(bars["ts"], utc=True).dt.date.unique())
+    calendar = EventCalendar()
+    calendar.add(_filing(days[2], hour=21))
+    new = build_intraday_events(calendar, {"TEST": bars}, {"TEST": daily})
+    legacy = build_intraday_events(
+        calendar, {"TEST": bars}, {"TEST": daily}, after_hours_from_utc_hour=19
+    )
+    assert len(new) == len(legacy) == 1
+    assert new[0].session_date == days[3]
+    assert new[0].bar_minutes.tolist() == list(range(15, 391, 15))
+    np.testing.assert_allclose(new[0].bar_returns, legacy[0].bar_returns)

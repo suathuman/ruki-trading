@@ -192,10 +192,10 @@ def render_timing(distribution: dict) -> str:
     lines = [
         "DOSYALAMA ZAMANLAMASI — haber stratejisinin YAPISAL TAVANI",
         "─" * 66,
-        f"  acilis oncesi (<13:30 UTC)  : {distribution['acilis_oncesi']:>6,}  %{pct('acilis_oncesi'):.1f}",
-        f"  SEANS ICI (13:30-20:00)     : {distribution['seans_ici']:>6,}  %{pct('seans_ici'):.1f}"
+        f"  acilis oncesi (<09:30 ET)   : {distribution['acilis_oncesi']:>6,}  %{pct('acilis_oncesi'):.1f}",
+        f"  SEANS ICI (09:30-16:00 ET)  : {distribution['seans_ici']:>6,}  %{pct('seans_ici'):.1f}"
         "   <- yalnizca burada 5-60 dk suruklenme yakalanabilir",
-        f"  kapanis sonrasi (>=20:00)   : {distribution['kapanis_sonrasi']:>6,}  %{pct('kapanis_sonrasi'):.1f}",
+        f"  kapanis sonrasi (>=16:00 ET): {distribution['kapanis_sonrasi']:>6,}  %{pct('kapanis_sonrasi'):.1f}",
     ]
     if distribution["zamansiz"]:
         lines.append(f"  zaman damgasi yok           : {distribution['zamansiz']:>6,}")
@@ -211,20 +211,26 @@ def render_timing(distribution: dict) -> str:
 def build_gap_events(
     calendar,  # noqa: ANN001 — EventCalendar
     data: dict[str, pd.DataFrame],
-    after_hours_from_utc_hour: int = 19,
+    after_hours_from_et_hour: int = 15,
     filter_fn=None,  # noqa: ANN001
     volume_lookback: int = 20,
+    after_hours_from_utc_hour: int | None = None,
 ) -> list[GapEvent]:
     """Kapanis sonrasi dosyalamalari bosluk olaylarina cevirir.
 
     Args:
-        after_hours_from_utc_hour: bu saatten SONRAKI dosyalamalar
-            "kapanis sonrasi" sayilir (19:00 UTC = 15:00 ET, kapanistan
-            1 saat once — muhafazakar sinir).
+        after_hours_from_et_hour: ET yerel saati; bu saatten SONRAKI
+            dosyalamalar "kapanis sonrasi" sayilir (15:00 ET, kapanistan
+            1 saat once — muhafazakar sinir). Yaz ve kis saatinde ayni.
+        after_hours_from_utc_hour: ESKI parametre (geriye uyumluluk).
+            Verilirse yaz-esdegeri ET saatine cevrilir (UTC - 4), kisin
+            UTC'ye sabitlenmez. `intraday_gap` ile ayni kural.
 
     Yalnizca kapanis sonrasi dosyalamalar alinir; seans icinde yapilan
     bir dosyalama farkli bir olgudur ve ayni kovaya konmamalidir.
     """
+    if after_hours_from_utc_hour is not None:
+        after_hours_from_et_hour = after_hours_from_utc_hour - 4
     events: list[GapEvent] = []
 
     for ticker, frame in data.items():
@@ -246,10 +252,14 @@ def build_gap_events(
 
             # Kapanis sonrasi mi? Zaman damgasi yoksa dahil ETME —
             # varsayimla siniflandirmak olcumu kirletir.
-            timestamps = [f.timestamp_utc for f in selected if f.timestamp_utc]
+            # acceptance_datetime: saat yoksa None. (timestamp_utc saatsizde gece
+            # yarisi UTC dondurur = 19:00 ET; ET karsilastirmada sahte 'kapanis sonrasi'.)
+            timestamps = [f.acceptance_datetime for f in selected if f.acceptance_datetime]
             if not timestamps:
                 continue
-            if max(t.hour for t in timestamps) < after_hours_from_utc_hour:
+            # Saat dilimsiz damga UTC kabul edilir; karsilastirma ET saatiyle.
+            et_hours = [(t if t.tzinfo else t.replace(tzinfo=UTC)).astimezone(_ET).hour for t in timestamps]
+            if max(et_hours) < after_hours_from_et_hour:
                 continue
 
             i = idx_of.get(filing_date)

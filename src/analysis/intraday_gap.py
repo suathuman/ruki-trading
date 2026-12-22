@@ -20,16 +20,37 @@ VERI SINIRI (durustce):
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import UTC, date
+from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
 
 from src.utils.session_lookup import next_session_after
 
-# Seans, UTC dakika cinsinden (13:30-20:00 UTC = 09:30-16:00 ET).
-SESSION_OPEN_MIN = 13 * 60 + 30
-SESSION_CLOSE_MIN = 20 * 60
+# Seans, ET (America/New_York) yerel dakika cinsinden. UTC karsiligi yazin
+# (EDT) 13:30-20:00, kisin (EST) 14:30-21:00 oldugundan sabit UTC dakikasi
+# kisin yanlis kovalar; siniflandirma ET yerel saatine gore yapilir
+# (gap_study.py ile ayni desen). Saat dilimsiz damgalar UTC kabul edilir.
+SESSION_OPEN_MIN = 9 * 60 + 30
+SESSION_CLOSE_MIN = 16 * 60
+_ET = ZoneInfo("America/New_York")
+
+# Kapanis sonrasi esigi: ET yerel saati (15:00 ET = kapanistan 1 saat once;
+# eski 19:00 UTC'nin yaz karsiligi).
+DEFAULT_AFTER_HOURS_ET_HOUR = 15
+
+
+def _regular_session_bars(bars: pd.DataFrame) -> pd.DataFrame:
+    """Normal seans mumlari; `_day` = ET seans tarihi, `_minute` = ET dakikasi."""
+    ts = pd.to_datetime(bars["ts"], utc=True).dt.tz_convert(_ET)
+    bars = bars.assign(_day=ts.dt.date, _minute=ts.dt.hour * 60 + ts.dt.minute)
+    return bars[(bars["_minute"] >= SESSION_OPEN_MIN) & (bars["_minute"] < SESSION_CLOSE_MIN)]
+
+
+def _et_hour(stamp) -> int:  # noqa: ANN001
+    aware = stamp if stamp.tzinfo else stamp.replace(tzinfo=UTC)
+    return aware.astimezone(_ET).hour
 
 
 @dataclass(frozen=True)
@@ -137,16 +158,24 @@ def build_intraday_events(
     calendar,  # noqa: ANN001 — EventCalendar
     intraday: dict[str, pd.DataFrame],
     daily: dict[str, pd.DataFrame],
-    after_hours_from_utc_hour: int = 19,
+    after_hours_from_et_hour: int = DEFAULT_AFTER_HOURS_ET_HOUR,
     filter_fn=None,  # noqa: ANN001
     min_abs_gap: float = 0.0,
+    after_hours_from_utc_hour: int | None = None,
 ) -> list[IntradayGapEvent]:
     """Kapanis sonrasi dosyalamalari gun ici egrilere cevirir.
 
     Args:
+        after_hours_from_et_hour: ET yerel saati; dosyalama bu saatten
+            sonra ise "kapanis sonrasi" sayilir (varsayilan 15).
+        after_hours_from_utc_hour: ESKI parametre (geriye uyumluluk).
+            Verilirse yaz-esdegeri ET saatine cevrilir (UTC - 4); kisin
+            UTC'ye sabitlenmez. Yeni kodda `after_hours_from_et_hour` kullanin.
         intraday: ticker -> 15dk mumlar.
         daily: ticker -> gunluk mumlar (bosluk hesabi icin onceki kapanis).
     """
+    if after_hours_from_utc_hour is not None:
+        after_hours_from_et_hour = after_hours_from_utc_hour - 4
     events: list[IntradayGapEvent] = []
 
     for ticker, bars in intraday.items():
@@ -155,15 +184,8 @@ def build_intraday_events(
         if not by_date or bars is None or daily_frame is None or bars.empty:
             continue
 
-        ts = pd.to_datetime(bars["ts"], utc=True)
-        bars = bars.assign(
-            _day=ts.dt.date,
-            _minute=ts.dt.hour * 60 + ts.dt.minute,
-        )
-        # Yalnizca normal seans mumlari.
-        bars = bars[
-            (bars["_minute"] >= SESSION_OPEN_MIN) & (bars["_minute"] < SESSION_CLOSE_MIN)
-        ]
+        # Yalnizca normal seans mumlari (ET'ye gore, DST-dogru).
+        bars = _regular_session_bars(bars)
         if bars.empty:
             continue
         by_session = {d: g for d, g in bars.groupby("_day")}
@@ -177,7 +199,7 @@ def build_intraday_events(
             if not selected:
                 continue
             stamps = [f.acceptance_datetime for f in selected if f.acceptance_datetime]
-            if not stamps or max(t.hour for t in stamps) < after_hours_from_utc_hour:
+            if not stamps or max(_et_hour(t) for t in stamps) < after_hours_from_et_hour:
                 continue
 
             # Dosyalama gununden SONRAKI ilk seans — SINIRLI ileri bakis.
@@ -246,11 +268,7 @@ def build_placebo_intraday(
         if bars is None or daily_frame is None or bars.empty:
             continue
 
-        ts = pd.to_datetime(bars["ts"], utc=True)
-        bars = bars.assign(_day=ts.dt.date, _minute=ts.dt.hour * 60 + ts.dt.minute)
-        bars = bars[
-            (bars["_minute"] >= SESSION_OPEN_MIN) & (bars["_minute"] < SESSION_CLOSE_MIN)
-        ]
+        bars = _regular_session_bars(bars)
         if bars.empty:
             continue
 
