@@ -62,6 +62,7 @@ gözle doğrula. Yeniden başlatma süresince pozisyonları broker stopları kor
 | `fix/halt-spread-gates` | Risk motorunun iki ölü kapısını bağlar: aracı sembolü SUSPENDED/DELISTED/OFFLINE işaretlediyse giriş yok; canlı spread (ask−bid)/mid **%0.6'yı** (maliyet modelindeki tipik %0.2'nin 3 katı) aşarsa giriş yok. Bilinmeyen durumda kapı atlanır. Loki: MERGE. | **Senin kararın.** Normal spreadi %0.6'nın üstünde olan ince semboller her zaman veto edilir; önce `data/spreads.jsonl`'e bak. |
 | `fix/closed-trade-lookback` | Kapanmış işlemin gerçek kâr/zararı artık son 7 günden aranıyor (önce yalnız son 10 dakika: kesinti/yeniden başlatma sonrası kapanışlar canlı fiyattan tahminle yazılıyordu). 429/5xx'te hemen tekrar denemez. Loki: MERGE (iki tur). | İki pakette de var. |
 | `fix/fx-last-known` | Kur alınamazsa kâr/zarar artık sessizce 1.0 (USD=CHF) ile yazılmıyor: son bilinen kur kullanılıyor; hiç yoksa sayaç + tek kritik uyarı. Loki: MERGE. | İki pakette de var. |
+| `fix/alerts-atomic` | Alarm defteri (`alerts.jsonl`) artık atomik yazılıyor: geçici dosya + fsync + `os.replace`; yazma yarıda kalırsa (ör. disk dolu) eski defter bayt bayt korunur, yazılamayan dosyanın izni korunur. Loki: MERGE. | İki pakette de var (22.12 sabah, disk boşaldıktan sonra doğrulandı). |
 | `fix/reconcile-tolerance` | Mutabakat okuma hatası (5xx/zaman aşımı): 1. ve 2. ardışık hatada yalnızca yeni girişler durur ve tek uyarı gider; 3. ardışık hatada (60 sn aralıkla yaklaşık 2 dk) kill switch eskisi gibi devreye girer. Kill temizliği artık bir kapatma hata verince diğerlerini atlamıyor. Operatör duraklatması ve kill asla otomatik kalkmaz. Zaman aşımı ve bağlantı hataları da aynı yoldan geçer; operatörün `--resume`'u okuma hatası sürerken girişleri açmaz. Loki: MERGE (iki tur). | **Senin kararın** (güvenlik tetiğini gevşetir). Paketin üstüne ayrıca: `git merge --no-ff fix/reconcile-tolerance`. Güncel paketlerle çakışmasız; testler 3404 / 3429 geçti (22.12 05:30). |
 | `fix/ws-keepalive` | WebSocket'e 25 sn'de bir ping: boş bağlantının 60 sn'de kopmasını önler. | Bu yeniden başlatma doğrulandıktan sonra, ayrı. |
 
@@ -70,8 +71,8 @@ Bekleyen dallar `main` üzerine iki hazır pakette birleştirildi. İkisi de ayr
 
 | Paket dalı | İçerik | Test |
 |---|---|---|
-| `yb-duzeltmeler` | Yalnızca düzeltmeler: live-data-guards, news-beta, realized-cost-persist, ws-keepalive, alpaca-update-stop, strategy-guards, pandas-pct-change, alerts-nan-guards. **Önerilen.** | 3394 geçti, 2 bilinçli açık beklenen hata (korelasyon, takvim saat dilimi) |
-| `yb-kapilar` | `yb-duzeltmeler` + `fix/correlation-gate` + `fix/halt-spread-gates` (kapılar istenirse) | 3419 geçti, 1 bilinçli açık beklenen hata |
+| `yb-duzeltmeler` | Yalnızca düzeltmeler: live-data-guards, news-beta, realized-cost-persist, ws-keepalive, alpaca-update-stop, strategy-guards, pandas-pct-change, alerts-nan-guards, alerts-atomic. **Önerilen.** | 3396 geçti, 2 bilinçli açık beklenen hata (korelasyon, takvim saat dilimi) |
+| `yb-kapilar` | `yb-duzeltmeler` + `fix/correlation-gate` + `fix/halt-spread-gates` (kapılar istenirse) | 3421 geçti, 1 bilinçli açık beklenen hata |
 
 Birleştirme **çakışmasız değildi**: `src/data/quality.py` (live-data-guards ↔ pandas-pct-change),
 `src/orchestrator.py` ve `tests/test_orchestrator_characterization.py` (correlation ↔ halt-spread)
