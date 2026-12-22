@@ -253,7 +253,9 @@ Bilmen gerekenler:
     sayılır ve tahmini fiyatla (ara fiyat ya da giriş) deftere yazılır; pozisyonlar
     aracıda açık kalır. Deneme dalı `fix/missing-debounce` Loki'den **DO NOT MERGE** aldı
     (çok pozisyonda çıkışsız kilitlenme, zaman çıkışı korumayı atlıyor). Tasarım kararı
-    gerekiyor; alınmayacak.
+    gerekiyor; alınmayacak. Yeni tasarım önerisi: `docs/TASARIM_EKSIK_POZISYON.md`.
+    **Dikkat:** aracı boş liste dönerken `control.py --flatten` hiçbir şey kapatmaz, ama
+    "flatten yapıldı" diye loglar. Böyle bir durumda kapatmayı Capital arayüzünden yap.
   - Bot kapalıyken aracıda kapanan pozisyonlar yeniden başlatmada deftere yazılmıyor;
     yerel özkaynak aracı bakiyesiyle hiç eşitlenmiyor.
   - Hayalet pozisyon (geç dolan emir, tarama listesinden çıkmış sembol) otomatik
