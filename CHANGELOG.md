@@ -75,6 +75,14 @@ Commit messages in the history are written in Turkish; entries below are summari
   python-dotenv 1.2.2, streamlit 1.66.1, pillow 13.0.0. The audit job in CI is now blocking.
 
 ### Fixed
+- `scripts/control.py`: an unreadable or corrupt control-state file no longer lets an operator
+  command loosen safety. A transient read error made `--pause` rewrite the file and erase an
+  engaged kill switch. Unreadable: only `--killswitch` proceeds; corrupt: `--pause`/`--resume`
+  are refused (exit 4), `--killswitch`/`--reset` back up the exact bytes first. Binary garbage
+  and deeply nested JSON count as corrupt.
+- `--flatten` / `emergency_flatten.py`: an empty broker position list is re-read once and then
+  reported as "nothing seen" (exit 3, warning) instead of the critical "flatten done" alert;
+  exit codes documented.
 - Gap study classifies filings by US/Eastern session time (winter filings were misclassified)
   and draws distinct placebo days (duplicates inflated n and t). Re-run published gap-study
   numbers. Alpaca news paging is bounded at 50 pages.

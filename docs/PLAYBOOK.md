@@ -43,6 +43,8 @@ python scripts/emergency_flatten.py --env live --dry-run
 python scripts/emergency_flatten.py --env live --confirm
 ```
 Bu betik orkestratörden **bağımsız** çalışır ve yerel duruma güvenmez.
+Çıkış `3` = brokerde hiç pozisyon görünmedi: hesap gerçekten düz **ya da** API boş liste
+döndürüyor. Her iki durumda da brokerin web arayüzünden elle doğrula.
 
 ---
 

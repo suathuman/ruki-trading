@@ -19,6 +19,7 @@ import argparse
 import logging
 import os
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -26,6 +27,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from src.config.schema import Environment  # noqa: E402
 
 log = logging.getLogger("emergency_flatten")
+
+# Broker HIC acik pozisyon gostermedi (iki okumada da bos liste); hicbir
+# sey kapatilmadi. Basari (0) DEGIL: bos liste bir API kesintisi de
+# olabilir (bkz. docs/TASARIM_EKSIK_POZISYON.md). control.py bu kodu
+# "FLATTEN calistirildi" yerine "pozisyon gorunmedi" diye kaydeder.
+EXIT_NOTHING_SEEN = 3
+EMPTY_RECHECK_SECONDS = 3.0
 
 
 def main() -> int:
@@ -76,8 +84,15 @@ def main() -> int:
 
     positions = broker.get_positions()
     if not positions:
-        print("Acik pozisyon yok.")
-        return 0
+        # Tek bir bos okuma "pozisyon yok" demek icin yetmez: kisa bir
+        # aradan sonra yeniden sorulur.
+        time.sleep(EMPTY_RECHECK_SECONDS)
+        positions = broker.get_positions()
+    if not positions:
+        print("Brokerde acik pozisyon GORUNMEDI (iki okumada da bos liste).")
+        print("Hicbir sey kapatilmadi. Bos liste API kesintisi de olabilir:")
+        print("brokeri (web/uygulama) ELLE kontrol et.")
+        return EXIT_NOTHING_SEEN
 
     print(f"{len(positions)} acik pozisyon:")
     for p in positions:
@@ -101,7 +116,9 @@ def main() -> int:
     if remaining:
         print(f"\nUYARI: {len(remaining)} pozisyon HALA ACIK — brokeri MANUEL kontrol et.")
         return 2
-    print("\nTum pozisyonlar kapatildi.")
+    # Bos liste burada da kesinti olabilir: "kapandi" degil "gorunmuyor" denir.
+    print("\nKapatma emirleri tamamlandi; broker artik acik pozisyon GOSTERMIYOR.")
+    print("Brokerde (web/uygulama) ELLE dogrula.")
     return 1 if failures else 0
 
 

@@ -63,6 +63,8 @@ gözle doğrula. Yeniden başlatma süresince pozisyonları broker stopları kor
 | `fix/closed-trade-lookback` | Kapanmış işlemin gerçek kâr/zararı artık son 7 günden aranıyor (önce yalnız son 10 dakika: kesinti/yeniden başlatma sonrası kapanışlar canlı fiyattan tahminle yazılıyordu). 429/5xx'te hemen tekrar denemez. Loki: MERGE (iki tur). | İki pakette de var. |
 | `fix/fx-last-known` | Kur alınamazsa kâr/zarar artık sessizce 1.0 (USD=CHF) ile yazılmıyor: son bilinen kur kullanılıyor; hiç yoksa sayaç + tek kritik uyarı. Loki: MERGE. | İki pakette de var. |
 | `fix/alerts-atomic` | Alarm defteri (`alerts.jsonl`) artık atomik yazılıyor: geçici dosya + fsync + `os.replace`; yazma yarıda kalırsa (ör. disk dolu) eski defter bayt bayt korunur, yazılamayan dosyanın izni korunur. Loki: MERGE. | İki pakette de var (22.12 sabah, disk boşaldıktan sonra doğrulandı). |
+| `fix/killswitch-undecodable` | Kontrol dosyasında ikili çöp (geçersiz UTF-8) ya da aşırı derin JSON artık botu açılışta/her tick'te istisnayla düşürmüyor; diğer bozuk dosyalar gibi giriş bloğu (fail-safe). Loki: MERGE. | Paketlerde **yok** (22.12'de hazırlandı). Eklemek için: `git merge --no-ff fix/killswitch-undecodable`. |
+| `fix/fx-sources` | Kur yedeği ölüydü (exchangerate.host artık anahtar istiyor, 401). Yerine ECB Data API (anahtarsız, resmi referans kuru, çapraz kur); birincil Frankfurter yeni alan adında. Loki incelemesi sürüyor. | Paketlerde **yok**. |
 | `fix/reconcile-tolerance` | Mutabakat okuma hatası (5xx/zaman aşımı): 1. ve 2. ardışık hatada yalnızca yeni girişler durur ve tek uyarı gider; 3. ardışık hatada (60 sn aralıkla yaklaşık 2 dk) kill switch eskisi gibi devreye girer. Kill temizliği artık bir kapatma hata verince diğerlerini atlamıyor. Operatör duraklatması ve kill asla otomatik kalkmaz. Zaman aşımı ve bağlantı hataları da aynı yoldan geçer; operatörün `--resume`'u okuma hatası sürerken girişleri açmaz. Loki: MERGE (iki tur). | **Senin kararın** (güvenlik tetiğini gevşetir). Paketin üstüne ayrıca: `git merge --no-ff fix/reconcile-tolerance`. Güncel paketlerle çakışmasız; testler 3406 / 3431 geçti (22.12 sabah, alarm düzeltmesi eklenmiş paketlerle). |
 | `fix/ws-keepalive` | WebSocket'e 25 sn'de bir ping: boş bağlantının 60 sn'de kopmasını önler. | Bu yeniden başlatma doğrulandıktan sonra, ayrı. |
 
@@ -255,8 +257,9 @@ Bilmen gerekenler:
     aracıda açık kalır. Deneme dalı `fix/missing-debounce` Loki'den **DO NOT MERGE** aldı
     (çok pozisyonda çıkışsız kilitlenme, zaman çıkışı korumayı atlıyor). Tasarım kararı
     gerekiyor; alınmayacak. Yeni tasarım önerisi: `docs/TASARIM_EKSIK_POZISYON.md`.
-    **Dikkat:** aracı boş liste dönerken `control.py --flatten` hiçbir şey kapatmaz, ama
-    "flatten yapıldı" diye loglar. Böyle bir durumda kapatmayı Capital arayüzünden yap.
+    **Dikkat:** aracı boş liste dönerken `--flatten` hiçbir şey kapatamaz. `main`'de (22.12)
+    artık bu "yapıldı" diye loglanmıyor: liste bir kez daha okunur, yine boşsa çıkış `3` ve
+    "pozisyon görünmedi" uyarısı. Böyle bir durumda Capital arayüzünden elle kontrol et.
   - Bot kapalıyken aracıda kapanan pozisyonlar yeniden başlatmada deftere yazılmıyor;
     yerel özkaynak aracı bakiyesiyle hiç eşitlenmiyor.
   - Hayalet pozisyon (geç dolan emir, tarama listesinden çıkmış sembol) otomatik
@@ -277,8 +280,10 @@ Bilmen gerekenler:
     çözüldü (`854804d` ve sonrası); bu, yeniden başlatmanın bir gerekçesi daha.
   - Yeni kodda kontrol dosyası atomik yazılıyor. Ama yazma hatası yalnız loglanır: kill bellekte
     kalır, diskte kaybolabilir. Dosya hiç yoksa "temiz" sayılır.
-  - `control.py` geçici bir okuma hatasını bozuk dosya sayıp yedeksiz üzerine yazar
-    (`_load_for_update`); bir `--pause`, `engaged: true`'yu silebilir.
+  - ~~`control.py` geçici bir okuma hatasını bozuk dosya sayıp yedeksiz üzerine yazar~~
+    **`main`'de düzeltildi (22.12, Loki MERGE ×2):** okunamayan dosyada yalnız `--killswitch`
+    çalışır; bozuk dosyada `--pause`/`--resume` reddedilir (çıkış `4`), `--killswitch`/`--reset`
+    önce birebir yedek alır. Bu yalnız operatör aracını etkiler, çalışan botu değil.
   - `risk_state.json` yoksa özkaynak, tepe ve zarar sayaçları config'ten başlar ve uyarı gitmez
     (bozuksa kritik uyarı gider).
   - `alerts.jsonl` her tekrar eden uyarıda yerinde kesilip yeniden yazılıyor. Disk dolarsa

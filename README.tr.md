@@ -955,6 +955,10 @@ python scripts/emergency_flatten.py --env demo --dry-run   # önce listele
 python scripts/emergency_flatten.py --env demo --confirm   # sonra kapat
 ```
 
+Çıkış kodları: `0` kapatıldı (ya da `--dry-run` liste gösterdi), `1` en az bir kapatma reddedildi,
+`2` kapatma sonrası pozisyon hâlâ açık, `3` brokerde **hiç pozisyon görünmedi** (iki okumada da
+boş liste). `3` hem gerçekten düz bir hesap hem de bir API kesintisi olabilir: brokeri elle kontrol et.
+
 Çalışan bota komutlar `scripts/control.py` ile gider (durum `data/control_state.json`
 dosyasında tutulur, bot her tick'te okur):
 
