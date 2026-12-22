@@ -7,6 +7,12 @@ Commit messages in the history are written in Turkish; entries below are summari
 ## [Unreleased]
 
 ### Added
+- Research on similar systems from primary sources (`docs/arastirma/`): 13 open-source trading
+  frameworks, a 56-row catalogue of how automated trading fails (SEC/FINRA/FCA orders, GitHub
+  issues, quant pitfalls), broker/data API landscape for a Swiss-resident account, and 17
+  commercial platforms. Fact-checked by an adversarial review; unverified claims about named
+  firms removed or qualified. A lessons registry with a self-checking test and a review
+  checklist (kept private for now).
 - Characterization tests for time utilities (DST), venue hours, core types, earnings blackout,
   every risk-engine veto, reflect snapshot/rationale, monitoring metrics/alerts/status,
   Alpaca news and the gap study (526 tests; 11 of 12 modules at 100%). Strict xfails
