@@ -28,8 +28,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from dotenv import load_dotenv  # noqa: E402
 
-load_dotenv()
-
 
 def _rule(title: str) -> str:
     return f"\n{'─' * 72}\n{title}\n{'─' * 72}"
@@ -61,6 +59,52 @@ def show_alerts(full: bool = False) -> int:
         for alert in recent:
             print(alert.render())
     return len(pending)
+
+
+def show_control_state() -> None:
+    """Kontrol dosyasi ve kalici risk durumu (salt okunur).
+
+    Yeniden baslatmadan sonra ilk bakilacak yer: kill switch / duraklatma /
+    fail-safe ve botun hangi ozkaynak-tepe degerleriyle calistigi. Dosya
+    yoksa bot henuz yeni kodla bir tick calistirmamistir.
+    """
+    from src.risk.killswitch import ControlStateError, default_state_path, load_state
+    from src.risk.state_store import RiskStateError, RiskStateStore
+    from src.risk.state_store import default_path as risk_state_path
+
+    print(_rule("KONTROL VE RISK DURUMU"))
+    path = default_state_path()
+    try:
+        data = load_state(path)
+    except ControlStateError as exc:
+        print(f"  Kontrol dosyasi OKUNAMADI ({exc}) — bot yeni girisleri engeller.")
+        data = None
+    if data is not None:
+        if not data:
+            print("  Kontrol dosyasi yok (yeni kod henuz calismadi ya da hic yazilmadi).")
+        else:
+            engaged = bool(data.get("engaged"))
+            paused = bool(data.get("operator_paused"))
+            print(f"  Kill switch : {'DEVREDE' if engaged else 'kapali'}")
+            if engaged and isinstance(data.get("event"), dict):
+                ev = data["event"]
+                print(f"    sebep     : {ev.get('reason', '?')} — {ev.get('message', '')} ({ev.get('at', '?')})")
+            print(f"  Duraklatma  : {'EVET (operator)' if paused else 'hayir'}")
+            req = data.get("rebase_request")
+            if isinstance(req, dict):
+                print(f"  Tepe sifirlama istegi bekliyor: {req.get('at', '?')} — {req.get('note', '')}")
+
+    try:
+        risk = RiskStateStore(risk_state_path()).load()
+    except RiskStateError as exc:
+        print(f"  Risk durumu OKUNAMADI ({exc}) — bot config degerleriyle baslar.")
+        return
+    if risk is None:
+        print("  Risk durumu dosyasi yok.")
+        return
+    equity, peak = risk["equity"], risk["peak_equity"]
+    dd = (peak - equity) / peak if peak > 0 else 0.0
+    print(f"  Ozkaynak    : {equity:,.2f}   tepe {peak:,.2f}   dusus %{dd * 100:.1f}")
 
 
 def show_liveness() -> bool:
@@ -261,6 +305,7 @@ def main() -> int:
     parser.add_argument("--ack", action="store_true",
                         help="kritik alarmlari okundu isaretle")
     args = parser.parse_args()
+    load_dotenv()
 
     if args.ack:
         from src.monitoring.alerts import AlertLog
@@ -275,6 +320,7 @@ def main() -> int:
 
     alive = show_liveness()
     pending = show_alerts(args.full)
+    show_control_state()
     if args.alerts:
         return 1 if pending else 0
 

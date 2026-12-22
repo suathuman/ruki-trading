@@ -44,7 +44,13 @@ gözle doğrula. Yeniden başlatma süresince pozisyonları broker stopları kor
 | `fix/live-data-guards` | Veritabanı okunamazsa veya mumlar 3 seanstan eskiyse **tek kritik alarm** ve yeni giriş yok; açık pozisyonların stop yönetimi sürer. Bozuk (NaN/negatif) canlı fiyatta kapanışa düşer. | Bu yeniden başlatmadan **önce** almanı öneririm: 3. adımda bayat veriye karşı ikinci bir emniyet olur. |
 | `fix/news-beta` | Haber puanlayıcı: "going concern" uyarısının **kaldırılması** artık iflas haberi sayılmıyor (önce -0.95 puan alıyordu). `rolling_beta` düzeltmesi (canlıda kullanılmıyor). | Bu yeniden başlatmayla birlikte alınabilir. |
 | `fix/realized-cost-persist` | Gerçekleşen kayma/maliyet kayıtları hiç yazılmıyordu (`costs.trade_id` boş olamıyordu, hata yutuluyordu). Yeni veritabanı geçişi `b7d3e5a91c42` ile alan boş olabilir. Ayrıca: insider stratejisi gelecek tarihli dosyalamayı reddeder. | Postgres açıldıktan sonra, botu yeniden başlatmadan önce: `.venv/bin/alembic upgrade head`. Geçiş yapılmazsa hiçbir şey bozulmaz, sadece kayıt yine yazılmaz. |
+| `fix/alpaca-update-stop` | Alpaca'da takip stopu güncellemesi hiç çalışmıyordu (yanlış parametre). Capital.com'u etkilemez. | İsteğe bağlı. |
 | `fix/ws-keepalive` | WebSocket'e 25 sn'de bir ping: boş bağlantının 60 sn'de kopmasını önler. | Bu yeniden başlatma doğrulandıktan sonra, ayrı. |
+
+Dört dalın hepsi `restart-batch` dalında `main` üzerine birlikte birleştirildi ve çakışmasız
+doğrulandı (2225 test geçti, ruff ve mypy temiz, `--help` çalışıyor). En az `fix/live-data-guards`
+alınmalı; diğerleri isteğe bağlı. WebSocket düzeltmesinin etkisini ayrı ölçmek istersen
+`fix/ws-keepalive`'ı sonraya bırak.
 
 Almak için (botu yeniden başlatmadan hemen önce):
 
@@ -109,6 +115,7 @@ ls -la data/control_state.json data/risk_state.json   # ikisi de oluşmuş olmal
 .venv/bin/python -m json.tool data/control_state.json  # engaged: false beklenir
 .venv/bin/python -m json.tool data/risk_state.json     # equity/peak makul olmalı
 .venv/bin/python scripts/status.py --alerts
+.venv/bin/python scripts/status.py   # "KONTROL VE RISK DURUMU" bölümü: kill switch, duraklatma, özkaynak/tepe
 ```
 
 Bir dosya oluşmadıysa ya da okunamıyorsa bot yeni girişleri engeller ve bir

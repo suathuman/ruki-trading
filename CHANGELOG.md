@@ -7,6 +7,11 @@ Commit messages in the history are written in Turkish; entries below are summari
 ## [Unreleased]
 
 ### Added
+- `scripts/status.py` shows the control and risk state files (kill switch, operator pause,
+  pending peak rebase, equity/peak/drawdown), read-only; `.env` is loaded in `main()`.
+- Characterization tests for the aggregator, order manager, regime, risk state store, venues
+  and the mock/Alpaca brokers (147 tests). A strict xfail documents that Alpaca
+  `update_stop` passed `json_body=` to requests and always failed (fix held for restart).
 - Characterization tests for sizing, margin simulation, FX provider, instrument map, market
   calendar, realized cost, fundamentals (SUE), universe and the insider-cluster strategy
   (198 tests; all at 99-100%). Strict xfails document: realized costs are never persisted
