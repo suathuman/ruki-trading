@@ -48,12 +48,16 @@ gözle doğrula. Yeniden başlatma süresince pozisyonları broker stopları kor
 | `fix/strategy-guards` | Strateji giriş korumaları: NaN haber skoru veya sırası sinyal üretmez; ATR çok büyükken stop/hedef ≤ 0 olacaksa strateji hata atmak yerine çekimser kalır; insider_cluster KRİZ'de sinyal üretmez (toplayıcı zaten sıfırlıyordu, canlı sonuç değişmez); NaN/sonsuz döviz kuru reddedilir; bozuk zaman damgası WS oturumunu düşürmez. Loki: MERGE. | Normal girdilerde davranış aynı. İsteğe bağlı ama önerilir. |
 | `fix/pandas-pct-change` | pandas'ın kaldırılacak örtük `fill_method='pad'` varsayılanı, aynı sonucu veren açık yazımla değiştirildi (eşdeğerlik testle sabitlendi). pandas 3'e geçişte getiri hesaplarının sessizce değişmesini önler. Loki: MERGE. | Davranış aynı. Tek başına alınırsa `fix/live-data-guards` ile `quality.py`'de çakışır; `restart-batch`'te çözüldü. |
 | `fix/alerts-nan-guards` | Alarm defterinde tek bir bozuk (nesne olmayan) satır sonraki tüm alarmları, kill switch kritikleri dahil, kırabiliyordu; artık atlanıyor ve defter yeniden yazılırken okunamayan satırlar **silinmiyor**. Risk motoru sonlu olmayan (NaN/sonsuz) giriş fiyatı, kur, marj oranı veya özkaynakla asla ONAY vermez, operatöre uyarı gider. Kaydı kaybolmuş SHORT pozisyon ya da kâra taşınmış takip stoplu pozisyon artık açılışı çökertmez. Loki: MERGE (istenen düzeltmeler yapıldı). | Önerilir; yalnızca işlemi azaltabilir. |
+| `fix/correlation-gate` | Korelasyon kapısını canlıya bağlar (yukarıdaki "Karar bekleyen" bölümü). Loki: MERGE. | **Senin kararın.** Yalnızca işlemi azaltır. |
 | `fix/ws-keepalive` | WebSocket'e 25 sn'de bir ping: boş bağlantının 60 sn'de kopmasını önler. | Bu yeniden başlatma doğrulandıktan sonra, ayrı. |
 
-Bekleyen dalların hepsi `restart-batch` dalında `main` üzerine birlikte birleştirildi ve çakışmasız
-doğrulandı (son doğrulama: 3373 test geçti; kalan 2 beklenen hata korelasyon kapısı ve takvim saat dilimi, ikisi de bilinçli olarak açık bırakıldı; ruff ve mypy temiz, `--help` çalışıyor). En az `fix/live-data-guards`
+Bekleyen dalların hepsi (korelasyon dahil) `restart-batch` dalında `main` üzerine birlikte birleştirildi ve çakışmasız
+doğrulandı (son doğrulama: 3400 test geçti; kalan 1 beklenen hata takvim saat dilimi, bilinçli olarak açık; ruff ve mypy temiz, `--help` çalışıyor). En az `fix/live-data-guards`
 alınmalı; diğerleri isteğe bağlı. WebSocket düzeltmesinin etkisini ayrı ölçmek istersen
 `fix/ws-keepalive`'ı sonraya bırak.
+
+Korelasyon kapısını **istemezsen** `restart-batch`'ten çıkarmak için (dosya silmez, geri alma
+commit'i ekler): `git switch restart-batch && git revert -m 1 f30acd0`
 
 Almak için (botu yeniden başlatmadan hemen önce):
 
@@ -74,8 +78,20 @@ yani geçmiş backtest sonuçları da bu kapı olmadan üretildi.
 
 Bağlamak yalnızca işlem sayısını **azaltabilir** (daha fazla veto), riski artırmaz.
 Ama canlı davranışı değiştirir: 0.70 eşiğiyle aynı sektörden ikinci bir pozisyon
-sıkça engellenebilir. Bunun için ayrı, bekletilen bir dal hazırlanıyor (aşağıdaki
-tabloya eklenecek). Alıp almamak senin kararın; almazsan bugünkü davranış sürer.
+sıkça engellenebilir. Bunun için `fix/correlation-gate` dalı hazır (Loki iki tur inceledi, ikincisinde MERGE).
+Alıp almamak senin kararın; almazsan bugünkü davranış sürer. Dalın yaptıkları:
+
+- Açık pozisyon varken her aday için son 60 günlük getiri korelasyonu hesaplanır
+  (tick başına tek sorgu, 120 günle sınırlı). Bugünün yarım çubuğu kullanılmaz.
+- **Yön dikkate alınır:** LONG pozisyona yüksek korelasyonlu SHORT aday bir hedge'dir
+  ve veto edilmez. Aynı yönde 0.70 üstü veto edilir (`CORRELATION`).
+- Korelasyon hiç hesaplanamazsa (ör. Postgres kapalı) aday reddedilir; kod ayrı:
+  `CORRELATION_UNAVAILABLE`. Tick başına tek uyarı yazılır, alarm yağmuru olmaz.
+- Yüklenemeyen tek bir pozisyon tüm işlemleri kilitlemez: hesaplanabilen çiftler
+  kontrol edilir, eksikler uyarı olarak loglanır.
+- Korelasyon cezalı efektif kaldıraç tavanı da devreye girer.
+- Backtest varsayılanı değişmez (`BacktestConfig.require_correlations=False`), yani
+  eski backtest sonuçları karşılaştırılabilir kalır.
 
 ## 1. Önce duraklat (eski kod bunu okumaz; yeni kod ilk tick'ten itibaren uyar)
 
