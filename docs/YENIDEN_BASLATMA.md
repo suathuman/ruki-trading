@@ -47,10 +47,11 @@ gözle doğrula. Yeniden başlatma süresince pozisyonları broker stopları kor
 | `fix/alpaca-update-stop` | Alpaca'da takip stopu güncellemesi hiç çalışmıyordu (yanlış parametre). Capital.com'u etkilemez. | İsteğe bağlı. |
 | `fix/strategy-guards` | Strateji giriş korumaları: NaN haber skoru veya sırası sinyal üretmez; ATR çok büyükken stop/hedef ≤ 0 olacaksa strateji hata atmak yerine çekimser kalır; insider_cluster KRİZ'de sinyal üretmez (toplayıcı zaten sıfırlıyordu, canlı sonuç değişmez); NaN/sonsuz döviz kuru reddedilir; bozuk zaman damgası WS oturumunu düşürmez. Loki: MERGE. | Normal girdilerde davranış aynı. İsteğe bağlı ama önerilir. |
 | `fix/pandas-pct-change` | pandas'ın kaldırılacak örtük `fill_method='pad'` varsayılanı, aynı sonucu veren açık yazımla değiştirildi (eşdeğerlik testle sabitlendi). pandas 3'e geçişte getiri hesaplarının sessizce değişmesini önler. Loki: MERGE. | Davranış aynı. Tek başına alınırsa `fix/live-data-guards` ile `quality.py`'de çakışır; `restart-batch`'te çözüldü. |
+| `fix/alerts-nan-guards` | Alarm defterinde tek bir bozuk (nesne olmayan) satır sonraki tüm alarmları, kill switch kritikleri dahil, kırabiliyordu; artık atlanıyor ve defter yeniden yazılırken okunamayan satırlar **silinmiyor**. Risk motoru sonlu olmayan (NaN/sonsuz) giriş fiyatı, kur, marj oranı veya özkaynakla asla ONAY vermez, operatöre uyarı gider. Kaydı kaybolmuş SHORT pozisyon ya da kâra taşınmış takip stoplu pozisyon artık açılışı çökertmez. Loki: MERGE (istenen düzeltmeler yapıldı). | Önerilir; yalnızca işlemi azaltabilir. |
 | `fix/ws-keepalive` | WebSocket'e 25 sn'de bir ping: boş bağlantının 60 sn'de kopmasını önler. | Bu yeniden başlatma doğrulandıktan sonra, ayrı. |
 
 Bekleyen dalların hepsi `restart-batch` dalında `main` üzerine birlikte birleştirildi ve çakışmasız
-doğrulandı (son doğrulama: 2835 test geçti, beklenen hata yok, ruff ve mypy temiz, `--help` çalışıyor). En az `fix/live-data-guards`
+doğrulandı (son doğrulama: 3373 test geçti; kalan 2 beklenen hata korelasyon kapısı ve takvim saat dilimi, ikisi de bilinçli olarak açık bırakıldı; ruff ve mypy temiz, `--help` çalışıyor). En az `fix/live-data-guards`
 alınmalı; diğerleri isteğe bağlı. WebSocket düzeltmesinin etkisini ayrı ölçmek istersen
 `fix/ws-keepalive`'ı sonraya bırak.
 
@@ -60,6 +61,21 @@ Almak için (botu yeniden başlatmadan hemen önce):
 git merge --no-ff fix/live-data-guards
 .venv/bin/python -m pytest -m "not network" -q
 ```
+
+## Karar bekleyen: korelasyon kapısı canlıda hiç çalışmıyor
+
+`config/demo.yaml`'da `max_correlation_for_new` bilinçli olarak 0.95'ten 0.70'e
+indirildi ("krizde korelasyon 1'e gider"). Ama orkestratör `risk.evaluate()`'e
+korelasyon verisini hiç geçmiyor (`src/orchestrator.py` ~1069), risk motoru da
+veri yoksa kapıyı sessizce atlıyor (`src/risk/engine.py` ~313). Sonuç: hem
+korelasyon kapısı hem korelasyon cezalı efektif kaldıraç tavanı bugüne kadar
+**hiç uygulanmadı**. Backtest'te de aynı durum var (`src/backtest/engine.py` ~344),
+yani geçmiş backtest sonuçları da bu kapı olmadan üretildi.
+
+Bağlamak yalnızca işlem sayısını **azaltabilir** (daha fazla veto), riski artırmaz.
+Ama canlı davranışı değiştirir: 0.70 eşiğiyle aynı sektörden ikinci bir pozisyon
+sıkça engellenebilir. Bunun için ayrı, bekletilen bir dal hazırlanıyor (aşağıdaki
+tabloya eklenecek). Alıp almamak senin kararın; almazsan bugünkü davranış sürer.
 
 ## 1. Önce duraklat (eski kod bunu okumaz; yeni kod ilk tick'ten itibaren uyar)
 

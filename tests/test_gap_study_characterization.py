@@ -6,6 +6,7 @@ Complements tests/test_gap_study.py (builder + verdict basics).
 
 from __future__ import annotations
 
+import dataclasses
 from datetime import UTC, date, datetime, timedelta, timezone
 
 import numpy as np
@@ -186,7 +187,7 @@ class TestFilingTimeDistribution:
         return filing_time_distribution(cal(*filings))
 
     def test_constants(self):
-        assert SESSION_OPEN_MIN == 810 and SESSION_CLOSE_MIN == 1200
+        assert SESSION_OPEN_MIN == 570 and SESSION_CLOSE_MIN == 960  # 09:30/16:00 ET
 
     @pytest.mark.parametrize(
         "h, m, bucket",
@@ -196,7 +197,7 @@ class TestFilingTimeDistribution:
             (19, 59, "seans_ici"),
             (20, 0, "kapanis_sonrasi"),
             (23, 59, "kapanis_sonrasi"),
-            (0, 0, "acilis_oncesi"),
+            (8, 0, "acilis_oncesi"),  # 04:00 ET
         ],
     )
     def test_bucket_boundaries_open_inclusive_close_exclusive(self, h, m, bucket):
@@ -233,30 +234,32 @@ class TestFilingTimeDistribution:
         )
         assert d["seans_ici"] == 2
 
-    def test_non_utc_aware_timestamp_uses_its_own_wall_hour(self):
-        # 16:30 EDT == 20:30 UTC (after close) but .hour == 16 -> reported as in-session.
+    def test_non_utc_aware_timestamp_is_converted_to_et(self):
+        # 16:30 EDT == 20:30 UTC -> after close (previously mis-read as in-session).
         et = timezone(timedelta(hours=-4))
-        assert self._dist(filing(self.D, 16, 30, tz=et))["seans_ici"] == 1
+        assert self._dist(filing(self.D, 16, 30, tz=et))["kapanis_sonrasi"] == 1
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason=(
-            "BUG: src/analysis/gap_study.py:139-140 / :163-165 classify filings with FIXED UTC minutes "
-            "(13:30-20:00) that are only the NYSE session during US daylight time. In winter "
-            "(EST, e.g. 2026-01-15) the session is 14:30-21:00 UTC, so a 20:30 UTC filing "
-            "(15:30 ET, in session) is counted 'kapanis_sonrasi' and 13:45 UTC (08:45 ET, "
-            "pre-market) is counted 'seans_ici'. Research-only (scripts/run_gap_study.py)."
-        ),
-    )
+    def test_naive_timestamp_is_treated_as_utc(self):
+        f0 = filing(self.D, 15)
+        f = dataclasses.replace(f0, acceptance_datetime=f0.acceptance_datetime.replace(tzinfo=None))
+        assert self._dist(f)["seans_ici"] == 1
+
     def test_winter_filings_should_use_est_session_hours(self):
         winter = date(2026, 1, 15)
         d = self._dist(filing(winter, 20, 30), filing(winter, 13, 45))
         assert d["seans_ici"] == 1 and d["acilis_oncesi"] == 1
 
-    def test_winter_misclassification_is_the_current_behaviour(self):
-        winter = date(2026, 1, 15)
-        d = self._dist(filing(winter, 20, 30), filing(winter, 13, 45))
-        assert d["kapanis_sonrasi"] == 1 and d["seans_ici"] == 1
+    @pytest.mark.parametrize(
+        "h, m, bucket",
+        [
+            (14, 29, "acilis_oncesi"),
+            (14, 30, "seans_ici"),
+            (20, 59, "seans_ici"),
+            (21, 0, "kapanis_sonrasi"),
+        ],
+    )
+    def test_winter_boundaries_are_est(self, h, m, bucket):
+        assert self._dist(filing(date(2026, 1, 15), h, m))[bucket] == 1
 
 
 class TestRenderTiming:
@@ -469,14 +472,6 @@ class TestPlacebo:
         (e, *_) = build_placebo_gaps({"A": frame(120)})
         assert e.item_codes == () and e.is_earnings is False
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason=(
-            "BUG: src/analysis/gap_study.py:308 `rng.integers(low, high, size=k)` samples WITH "
-            "replacement, so the same day can be drawn several times (frame(120): 40 events on 34 "
-            "distinct days). Duplicates inflate n and overstate t in compare(). Research-only."
-        ),
-    )
     def test_placebo_days_should_be_distinct_per_symbol(self):
         evs = build_placebo_gaps({"A": frame(120)})
         assert len({e.filing_date for e in evs}) == len(evs)

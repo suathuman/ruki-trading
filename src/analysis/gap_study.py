@@ -24,7 +24,8 @@ Bu, gunluk mumla test edilebilir ve intraday veri gerektirmez.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import UTC, date
+from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
@@ -135,9 +136,12 @@ class GapStudyResult:
         return "\n".join(lines)
 
 
-# Borsa seansi, UTC dakika cinsinden (13:30-20:00 UTC = 09:30-16:00 ET).
-SESSION_OPEN_MIN = 13 * 60 + 30
-SESSION_CLOSE_MIN = 20 * 60
+# Borsa seansi, ABD Dogu saati (ET) yerel dakikasi cinsinden: 09:30-16:00 ET.
+# UTC karsiligi yaz (EDT) 13:30-20:00, kis (EST) 14:30-21:00 oldugundan
+# siniflandirma DST'ye gore degil, ET yerel saatine gore yapilir.
+SESSION_OPEN_MIN = 9 * 60 + 30
+SESSION_CLOSE_MIN = 16 * 60
+_ET = ZoneInfo("America/New_York")
 
 
 def filing_time_distribution(calendar) -> dict:  # noqa: ANN001
@@ -159,7 +163,9 @@ def filing_time_distribution(calendar) -> dict:  # noqa: ANN001
                 if ts is None:
                     buckets["zamansiz"] += 1
                     continue
-                minutes = ts.hour * 60 + ts.minute
+                # Saat dilimsiz damga UTC kabul edilir (edgar_historical ile ayni).
+                ts_et = (ts if ts.tzinfo else ts.replace(tzinfo=UTC)).astimezone(_ET)
+                minutes = ts_et.hour * 60 + ts_et.minute
                 if minutes < SESSION_OPEN_MIN:
                     buckets["acilis_oncesi"] += 1
                 elif minutes < SESSION_CLOSE_MIN:
@@ -305,7 +311,8 @@ def build_placebo_gaps(
         if high <= low:
             continue
 
-        for i in rng.integers(low, high, size=min(n_per_symbol, high - low)):
+        # Tekrarsiz gun secimi: ayni gun birden cok kez cekilirse n ve t sismez.
+        for i in rng.choice(np.arange(low, high), size=min(n_per_symbol, high - low), replace=False):
             i = int(i)
             close_t, open_next, close_next = closes[i], opens[i + 1], closes[i + 1]
             if close_t <= 0 or open_next <= 0:

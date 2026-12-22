@@ -16,6 +16,7 @@ from src.utils.timeutils import UTC, ensure_utc, now_utc
 log = logging.getLogger(__name__)
 
 NEWS_URL = "https://data.alpaca.markets/v1beta1/news"
+MAX_PAGES = 50  # sayfalama ust siniri (sonsuz token dongusune karsi)
 
 
 class AlpacaNewsCollector(NewsCollector):
@@ -52,7 +53,7 @@ class AlpacaNewsCollector(NewsCollector):
         out: list[RawNews] = []
         page_token = None
         try:
-            while True:
+            for _page in range(MAX_PAGES):
                 if page_token:
                     params["page_token"] = page_token
                 self._limiter.acquire()
@@ -66,6 +67,9 @@ class AlpacaNewsCollector(NewsCollector):
                     log.warning("alpaca news HTTP %s: %s", resp.status_code, resp.text[:200])
                     break
                 payload = resp.json()
+                if not (payload.get("news") or []) and payload.get("next_page_token"):
+                    log.warning("alpaca news: bos sayfa + next_page_token, duruyor")
+                    break
                 for item in payload.get("news", []) or []:
                     published = _parse(item.get("created_at"))
                     if published is None:
@@ -84,6 +88,8 @@ class AlpacaNewsCollector(NewsCollector):
                 page_token = payload.get("next_page_token")
                 if not page_token or len(out) >= 200:
                     break
+            else:
+                log.warning("alpaca news: %d sayfa siniri asildi, kesiliyor", MAX_PAGES)
         except Exception as exc:  # noqa: BLE001
             log.warning("alpaca news cekilemedi: %s", exc)
         return out

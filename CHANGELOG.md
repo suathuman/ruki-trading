@@ -75,6 +75,9 @@ Commit messages in the history are written in Turkish; entries below are summari
   python-dotenv 1.2.2, streamlit 1.66.1, pillow 13.0.0. The audit job in CI is now blocking.
 
 ### Fixed
+- Gap study classifies filings by US/Eastern session time (winter filings were misclassified)
+  and draws distinct placebo days (duplicates inflated n and t). Re-run published gap-study
+  numbers. Alpaca news paging is bounded at 50 pages.
 - Hypothesis learning: synonym matching now folds Turkish characters and accepts common
   inflection suffixes ("kırılım", "breakoutlar", "Boğa Bayrağı" map to their canonical setup);
   when setups from different groups appear, the first one in the text wins.

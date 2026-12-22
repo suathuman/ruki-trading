@@ -258,15 +258,6 @@ class TestPagination:
         c, s = collect([page(bad, "A"), page([item(1)], None)])
         assert len(c.fetch()) == 1 and len(s.calls) == 2
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason=(
-            "BUG: src/data/news/alpaca_news.py:56 `while True` has no page cap; the 200-item cap "
-            "only counts items, so a server that keeps returning an empty page with a "
-            "next_page_token loops forever (the test aborts it after 50 calls). Off the live "
-            "path (module is not imported by the orchestrator)."
-        ),
-    )
     def test_empty_pages_with_endless_token_should_be_bounded(self, collect):
         class Endless(StrictSession):
             def request(self, method, url, **kwargs):
