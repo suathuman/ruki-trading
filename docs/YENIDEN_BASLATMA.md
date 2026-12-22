@@ -49,12 +49,15 @@ gözle doğrula. Yeniden başlatma süresince pozisyonları broker stopları kor
 | `fix/pandas-pct-change` | pandas'ın kaldırılacak örtük `fill_method='pad'` varsayılanı, aynı sonucu veren açık yazımla değiştirildi (eşdeğerlik testle sabitlendi). pandas 3'e geçişte getiri hesaplarının sessizce değişmesini önler. Loki: MERGE. | Davranış aynı. Tek başına alınırsa `fix/live-data-guards` ile `quality.py`'de çakışır; `restart-batch`'te çözüldü. |
 | `fix/alerts-nan-guards` | Alarm defterinde tek bir bozuk (nesne olmayan) satır sonraki tüm alarmları, kill switch kritikleri dahil, kırabiliyordu; artık atlanıyor ve defter yeniden yazılırken okunamayan satırlar **silinmiyor**. Risk motoru sonlu olmayan (NaN/sonsuz) giriş fiyatı, kur, marj oranı veya özkaynakla asla ONAY vermez, operatöre uyarı gider. Kaydı kaybolmuş SHORT pozisyon ya da kâra taşınmış takip stoplu pozisyon artık açılışı çökertmez. Loki: MERGE (istenen düzeltmeler yapıldı). | Önerilir; yalnızca işlemi azaltabilir. |
 | `fix/correlation-gate` | Korelasyon kapısını canlıya bağlar (yukarıdaki "Karar bekleyen" bölümü). Loki: MERGE. | **Senin kararın.** Yalnızca işlemi azaltır. |
+| `fix/halt-spread-gates` | Risk motorunun iki ölü kapısını bağlar: aracı sembolü SUSPENDED/DELISTED/OFFLINE işaretlediyse giriş yok; canlı spread (ask−bid)/mid **%0.6'yı** (maliyet modelindeki tipik %0.2'nin 3 katı) aşarsa giriş yok. Bilinmeyen durumda kapı atlanır. Loki: MERGE. | **Senin kararın.** Normal spreadi %0.6'nın üstünde olan ince semboller her zaman veto edilir; önce `data/spreads.jsonl`'e bak. |
 | `fix/ws-keepalive` | WebSocket'e 25 sn'de bir ping: boş bağlantının 60 sn'de kopmasını önler. | Bu yeniden başlatma doğrulandıktan sonra, ayrı. |
 
 Bekleyen dalların hepsi (korelasyon dahil) `restart-batch` dalında `main` üzerine birlikte birleştirildi ve çakışmasız
-doğrulandı (son doğrulama: 3400 test geçti; kalan 1 beklenen hata takvim saat dilimi, bilinçli olarak açık; ruff ve mypy temiz, `--help` çalışıyor). En az `fix/live-data-guards`
+doğrulandı (son doğrulama: 3404 test geçti; kalan 1 beklenen hata takvim saat dilimi, bilinçli olarak açık; ruff ve mypy temiz, `--help` çalışıyor). En az `fix/live-data-guards`
 alınmalı; diğerleri isteğe bağlı. WebSocket düzeltmesinin etkisini ayrı ölçmek istersen
 `fix/ws-keepalive`'ı sonraya bırak.
+
+Spread/halt kapısını istemezsen: `git switch restart-batch && git revert -m 1 a468f5c`
 
 Korelasyon kapısını **istemezsen** `restart-batch`'ten çıkarmak için (dosya silmez, geri alma
 commit'i ekler): `git switch restart-batch && git revert -m 1 f30acd0`
