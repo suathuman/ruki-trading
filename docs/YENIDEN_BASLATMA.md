@@ -270,3 +270,18 @@ Bilmen gerekenler:
   - Takip stopu güncellemesi aracıda doğrulanmıyor (PUT gövdesinde `profitLevel` yok;
     Capital dokümanı eksik alanın korunup korunmadığını söylemiyor).
 - Fiyatı çözülemeyen dolumda işlem kaydı kaymayı 0 gösterir.
+- **Disk dolması denetimi (Loki, 2026-12-22; Mac diski o gece 237 MB'a düştü):**
+  - Çalışan `8c33f6e` kill/duraklatma durumunu hiç dosyaya yazmıyor. `control.py --pause` /
+    `--killswitch` çalışan bota ulaşmaz; yeniden başlatma kill'i sıfırlar. Yeni kodda bu
+    çözüldü (`854804d` ve sonrası); bu, yeniden başlatmanın bir gerekçesi daha.
+  - Yeni kodda kontrol dosyası atomik yazılıyor. Ama yazma hatası yalnız loglanır: kill bellekte
+    kalır, diskte kaybolabilir. Dosya hiç yoksa "temiz" sayılır.
+  - `control.py` geçici bir okuma hatasını bozuk dosya sayıp yedeksiz üzerine yazar
+    (`_load_for_update`); bir `--pause`, `engaged: true`'yu silebilir.
+  - `risk_state.json` yoksa özkaynak, tepe ve zarar sayaçları config'ten başlar ve uyarı gitmez
+    (bozuksa kritik uyarı gider).
+  - `alerts.jsonl` her tekrar eden uyarıda yerinde kesilip yeniden yazılıyor. Disk dolarsa
+    onaylanmamış kritik uyarılar kaybolabilir. `fix/alerts-atomic` bu yüzden bekliyordu; disk
+    nedeniyle o gece yapılamadı.
+  - Kazanç takvimi okunamazsa kazanç öncesi koruma o gün sessizce kapanır (yazıcısı atomik değil).
+  - Postgres'te `load_open` hatada `{}` döner; açılışta "kayıt yok" ile "veritabanı yok" ayrılamaz.
