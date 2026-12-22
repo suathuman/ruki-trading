@@ -86,6 +86,9 @@ Commit messages in the history are written in Turkish; entries below are summari
   python-dotenv 1.2.2, streamlit 1.66.1, pillow 13.0.0. The audit job in CI is now blocking.
 
 ### Fixed
+- `scripts/fetch_earnings_calendar.py` no longer replaces a good earnings calendar with an empty
+  or partial one: a result with fewer than 50 entries keeps the old file (exit 1, the nightly job
+  reports it), and the file is written atomically.
 - `scripts/control.py`: an unreadable or corrupt control-state file no longer lets an operator
   command loosen safety. A transient read error made `--pause` rewrite the file and erase an
   engaged kill switch. Unreadable: only `--killswitch` proceeds; corrupt: `--pause`/`--resume`

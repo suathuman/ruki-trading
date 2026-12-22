@@ -36,18 +36,74 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import os
 import sys
 import time
-from datetime import date, datetime, time as dtime, timedelta, timezone
+from datetime import date, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from src.data.universe import Universe  # noqa: E402
 
+# Bundan az girdili sonuc yazilmaz, eski takvim korunur (ders L058). Botun
+# okuyucusundaki esikle (src/risk/blackout.py, ayri dalda) ayni tutulmali.
+EARNINGS_CAL_MIN_ENTRIES = 50
+
 log = logging.getLogger("earnings_cal")
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT / "data" / "earnings_calendar.json"
+
+
+def collect(tickers, fetch_one, today, max_days_ahead, sleep=0.0, progress=None):  # noqa: ANN001, ANN201
+    """Sembol -> ISO tarih sozlugu. `fetch_one(ticker)` tarih/None doner ya da firlatir.
+
+    Tek sembol hatasi isi dusurmez; ama tum semboller basarisizsa sonuc
+    BOS olur ve `write_calendar` onu reddeder (L058).
+    """
+    out: dict[str, str] = {}
+    for i, t in enumerate(tickers, 1):
+        try:
+            ed = fetch_one(t)
+        except Exception as exc:  # noqa: BLE001 — tek sembol tum isi dusurmez
+            log.debug("%s kazanc tarihi alinamadi: %s", t, exc)
+            ed = None
+        if ed is not None and hasattr(ed, "year"):
+            gun = ed if isinstance(ed, date) else ed.date()
+            # GECMIS veya COK UZAK tarih alinmaz (bkz. modul aciklamasi).
+            if today <= gun <= today + timedelta(days=max_days_ahead):
+                out[t] = gun.isoformat()
+        if progress and i % 100 == 0:
+            progress(i, len(out))
+        if sleep:
+            time.sleep(sleep)
+    return out
+
+
+def write_calendar(out: dict[str, str], output: Path, min_entries: int = EARNINGS_CAL_MIN_ENTRIES) -> bool:
+    """Takvimi ATOMIK yazar; bos/cok kucuk sonucla var olan takvimin ustune YAZMAZ.
+
+    Ara (kismi) dosya yoktur: tmp + os.replace ayni klasorde. Yaziciyi
+    kesen bir cokme eski, saglam dosyayi birakir. False = yazilmadi.
+    """
+    if len(out) < min_entries:
+        log.error(
+            "sonuc cok kucuk (%d < %d) — takvim YAZILMADI, eski dosya korunuyor "
+            "(yfinance toptan hata vermis olabilir)", len(out), min_entries,
+        )
+        return False
+    output.parent.mkdir(parents=True, exist_ok=True)
+    tmp = output.with_name(output.name + f".tmp.{os.getpid()}")
+    try:
+        with open(tmp, "w") as fh:
+            fh.write(json.dumps(out, indent=0, sort_keys=True))
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, output)
+    finally:
+        if tmp.exists():
+            tmp.unlink()
+    return True
 
 
 def main() -> int:
@@ -63,38 +119,21 @@ def main() -> int:
     tickers = Universe.from_yaml().tickers
     log.info("%d sembol icin kazanc tarihi araniyor", len(tickers))
 
+    def fetch_one(t: str):  # noqa: ANN202
+        cal = yf.Ticker(t).calendar or {}
+        ed = cal.get("Earnings Date")
+        if isinstance(ed, list):
+            ed = ed[0] if ed else None
+        return ed
+
     bugun = date.today()
-    out: dict[str, str] = {}
-    bulunamayan = 0
-
-    for i, t in enumerate(tickers, 1):
-        try:
-            cal = yf.Ticker(t).calendar or {}
-            ed = cal.get("Earnings Date")
-            if isinstance(ed, list):
-                ed = ed[0] if ed else None
-        except Exception as exc:  # noqa: BLE001 — tek sembol tum isi dusurmez
-            log.debug("%s kazanc tarihi alinamadi: %s", t, exc)
-            ed = None
-
-        if ed is None or not hasattr(ed, "year"):
-            bulunamayan += 1
-        else:
-            gun = ed if isinstance(ed, date) else ed.date()
-            # GECMIS veya COK UZAK tarih alinmaz: gecmis tarih bir
-            # karartma uretmez, cok uzak tarih ise henuz tahmindir ve
-            # aciklamaya kadar birkac kez degisir.
-            if bugun <= gun <= bugun + timedelta(days=args.max_days_ahead):
-                out[t] = gun.isoformat()
-            else:
-                bulunamayan += 1
-
-        if i % 100 == 0:
-            args.output.write_text(json.dumps(out, indent=0, sort_keys=True))
-            log.info("  %d/%d — %d tarih bulundu", i, len(tickers), len(out))
-        time.sleep(args.sleep)
-
-    args.output.write_text(json.dumps(out, indent=0, sort_keys=True))
+    out = collect(
+        tickers, fetch_one, bugun, args.max_days_ahead, args.sleep,
+        progress=lambda i, n: log.info("  %d/%d — %d tarih bulundu", i, len(tickers), n),
+    )
+    bulunamayan = len(tickers) - len(out)
+    if not write_calendar(out, args.output):
+        return 1
 
     yakin = sum(1 for d in out.values()
                 if (date.fromisoformat(d) - bugun).days <= 7)
