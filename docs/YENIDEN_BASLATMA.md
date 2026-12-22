@@ -46,10 +46,11 @@ gözle doğrula. Yeniden başlatma süresince pozisyonları broker stopları kor
 | `fix/realized-cost-persist` | Gerçekleşen kayma/maliyet kayıtları hiç yazılmıyordu (`costs.trade_id` boş olamıyordu, hata yutuluyordu). Yeni veritabanı geçişi `b7d3e5a91c42` ile alan boş olabilir. Ayrıca: insider stratejisi gelecek tarihli dosyalamayı reddeder. | Postgres açıldıktan sonra, botu yeniden başlatmadan önce: `.venv/bin/alembic upgrade head`. Geçiş yapılmazsa hiçbir şey bozulmaz, sadece kayıt yine yazılmaz. |
 | `fix/alpaca-update-stop` | Alpaca'da takip stopu güncellemesi hiç çalışmıyordu (yanlış parametre). Capital.com'u etkilemez. | İsteğe bağlı. |
 | `fix/strategy-guards` | Strateji giriş korumaları: NaN haber skoru veya sırası sinyal üretmez; ATR çok büyükken stop/hedef ≤ 0 olacaksa strateji hata atmak yerine çekimser kalır; insider_cluster KRİZ'de sinyal üretmez (toplayıcı zaten sıfırlıyordu, canlı sonuç değişmez); NaN/sonsuz döviz kuru reddedilir; bozuk zaman damgası WS oturumunu düşürmez. Loki: MERGE. | Normal girdilerde davranış aynı. İsteğe bağlı ama önerilir. |
+| `fix/pandas-pct-change` | pandas'ın kaldırılacak örtük `fill_method='pad'` varsayılanı, aynı sonucu veren açık yazımla değiştirildi (eşdeğerlik testle sabitlendi). pandas 3'e geçişte getiri hesaplarının sessizce değişmesini önler. Loki: MERGE. | Davranış aynı. Tek başına alınırsa `fix/live-data-guards` ile `quality.py`'de çakışır; `restart-batch`'te çözüldü. |
 | `fix/ws-keepalive` | WebSocket'e 25 sn'de bir ping: boş bağlantının 60 sn'de kopmasını önler. | Bu yeniden başlatma doğrulandıktan sonra, ayrı. |
 
 Bekleyen dalların hepsi `restart-batch` dalında `main` üzerine birlikte birleştirildi ve çakışmasız
-doğrulandı (son doğrulama: 2743 test geçti, beklenen hata yok, ruff ve mypy temiz, `--help` çalışıyor). En az `fix/live-data-guards`
+doğrulandı (son doğrulama: 2835 test geçti, beklenen hata yok, ruff ve mypy temiz, `--help` çalışıyor). En az `fix/live-data-guards`
 alınmalı; diğerleri isteğe bağlı. WebSocket düzeltmesinin etkisini ayrı ölçmek istersen
 `fix/ws-keepalive`'ı sonraya bırak.
 

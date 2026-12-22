@@ -150,7 +150,7 @@ if not closed.empty:
     losses = -closed[closed["pnl_usd"] < 0]["pnl_usd"].sum()
     profit_factor = wins / losses if losses > 0 else (999.0 if wins > 0 else 0.0)
     win_rate = len(closed[closed["pnl_usd"] > 0]) / len(closed)
-    spread_paid = float(closed["realized_spread_usd"].fillna(0).sum())
+    spread_paid = float(pd.to_numeric(closed["realized_spread_usd"], errors="coerce").fillna(0.0).sum())
 else:
     profit_factor, win_rate, spread_paid = 0.0, 0.0, 0.0
 
@@ -312,7 +312,7 @@ with tabs[4]:
         )
         cumulative = closed.copy()
         cumulative["ts"] = _localise(cumulative["timestamp_close"])
-        cumulative["kumulatif_spread"] = cumulative["realized_spread_usd"].fillna(0).cumsum()
+        cumulative["kumulatif_spread"] = pd.to_numeric(cumulative["realized_spread_usd"], errors="coerce").fillna(0.0).cumsum()
         cumulative["kumulatif_pnl"] = cumulative["pnl_usd"].cumsum()
         st.line_chart(cumulative.set_index("ts")[["kumulatif_spread", "kumulatif_pnl"]])
 
