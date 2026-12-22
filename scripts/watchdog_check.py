@@ -6,6 +6,10 @@ Izlenen sistemden AYRI calisir (ayri bir launchd job'i, 5 dk'da bir):
      -> alarm defterine KRITIK "NABIZ YOK" + macOS bildirimi; cikis 1.
   2. 30 dk'dan eski, onaylanmamis KRITIK alarm varsa -> yeniden bildirim;
      cikis 2. (Knight dersi: uyari yazildi ama kimse okumadi.)
+  3. Proje ya da veri diskinde bos yer MIN_FREE_GB'nin altindaysa -> bildirim,
+     CRITICAL_FREE_GB'nin altindaysa KRITIK "DISK DOLUYOR"; disk okunamazsa
+     "DISK OKUNAMADI" bildirimi; cikis 3 (ders L056: dolu disk kalicilik ve
+     log yazimini sessizce bozar).
   Saglikliysa cikis 0, hicbir sey yazilmaz.
 
 Brokera dokunmaz, botu yeniden baslatmaz, hicbir durumu degistirmez; yalniz
@@ -38,6 +42,100 @@ FUTURE_SKEW_TOLERANCE = 120.0  # sn; bundan ileri zaman damgasi saat kaymasi say
 JOB_INTERVAL = 300.0  # launchd StartInterval ile ayni
 WAKE_GAP = 3 * JOB_INTERVAL  # onceki calismadan bu kadar uzun ara -> Mac uyuyordu
 RECHECK_DELAY = 30.0  # eski gorunen kalp atisini alarmdan once bir kez daha bak
+MIN_FREE_GB = 5.0  # bundan az bos yer -> uyari bildirimi
+CRITICAL_FREE_GB = 2.0  # bundan az -> KRITIK alarm + bildirim
+
+
+def _free_bytes(path: Path) -> int:
+    st = os.statvfs(path)
+    return st.f_bavail * st.f_frsize
+
+
+def _device(path: Path) -> int:
+    return os.stat(path).st_dev
+
+
+def _disk_targets() -> tuple[list[Path], list[str]]:
+    """Denetlenecek klasorler: proje koku (log, venv) ve veri klasoru.
+
+    Veri klasoru yoksa (or. takili olmayan SSD'ye kirik symlink) onun yerine
+    sessizce baska diski olcmek yanlis olur: atlanir ve soylenir.
+    """
+    targets = [ROOT]
+    notes: list[str] = []
+    data_dir = _heartbeat_path().parent
+    if data_dir.exists():
+        targets.append(data_dir)
+    else:
+        notes.append(f"veri klasoru yok ya da erisilemiyor: {data_dir} (disk olculmedi)")
+    return targets, notes
+
+
+def _alert(text: str) -> None:
+    try:
+        from src.monitoring.alerts import AlertLog
+
+        AlertLog(echo=False).critical(text, source="watchdog")
+    except Exception as exc:  # noqa: BLE001
+        print(f"alarm defterine yazilamadi: {exc}", file=sys.stderr)
+
+
+def _check_disks(state: dict, now: float, warn_gb: float, critical_gb: float) -> tuple[int, list[str]]:
+    """Bos yer denetimi (ders L056, izleyici tarafi). Cikis kodu 3 ya da 0.
+
+    < critical_gb -> KRITIK alarm + bildirim; < warn_gb -> yalniz bildirim
+    (defter satiri yok: dolmak uzere olan diske yazmayalim). Okunamayan disk
+    "saglikli" sayilmaz (bilinmeyen != iyi). Ayni cihaz bir kez olculur.
+    """
+    targets, unreadable = _disk_targets()  # eksik veri klasoru = okunamadi
+    msgs: list[str] = []
+    worst: tuple[float, Path] | None = None
+    seen: set[int] = set()
+    for path in targets:
+        try:
+            dev = _device(path)
+            if dev in seen:
+                continue
+            seen.add(dev)
+            free = _free_bytes(path)
+        except OSError as exc:
+            unreadable.append(f"{path}: {exc}")
+            continue
+        if worst is None or free < worst[0]:
+            worst = (free, path)
+
+    code = 0
+    if unreadable:
+        code = 3
+        detail = "bos disk alani okunamadi: " + "; ".join(unreadable)
+        msgs.append(f"DISK: {detail}")
+        if _should_notify(state, "disk_unreadable", now):
+            _safe_notify("Ruki: DISK OKUNAMADI", detail[:180])
+            state["disk_unreadable"] = now
+    else:
+        state.pop("disk_unreadable", None)
+
+    if worst is not None and worst[0] < warn_gb * 2**30:
+        code = 3
+        free_gb = worst[0] / 2**30
+        critical = worst[0] < critical_gb * 2**30
+        detail = f"{worst[1]} diskinde {free_gb:.1f} GB bos (uyari {warn_gb:g} GB, kritik {critical_gb:g} GB)"
+        msgs.append(f"DISK: {detail}")
+        # Kademe basina ayri oran siniri: uyari, kritige yukselisi geciktirmesin.
+        key = "disk_critical" if critical else "disk"
+        if _should_notify(state, key, now):
+            if critical:
+                _alert(f"DISK DOLUYOR: {detail}")
+            # Bildirim diske bagli degil: dolu diskte asil kanal budur.
+            _safe_notify("Ruki: DISK DOLUYOR" if critical else "Ruki: disk azaliyor",
+                         f"{detail}. Yer ac.")
+            state[key] = now
+        if not critical:
+            state.pop("disk_critical", None)
+    else:
+        state.pop("disk", None)
+        state.pop("disk_critical", None)
+    return code, msgs
 
 
 def _sleep(seconds: float) -> None:
@@ -128,6 +226,8 @@ def _safe_notify(title: str, body: str) -> None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Ruki bagimsiz nabiz/alarm denetcisi")
     parser.add_argument("--max-age", type=float, default=MAX_HEARTBEAT_AGE)
+    parser.add_argument("--min-free-gb", type=float, default=MIN_FREE_GB)
+    parser.add_argument("--critical-free-gb", type=float, default=CRITICAL_FREE_GB)
     args = parser.parse_args(argv)
 
     now = time.time()
@@ -186,6 +286,11 @@ def main(argv: list[str] | None = None) -> int:
         print(f"ONAYSIZ KRITIK: {len(stale)}")
     else:
         state.pop("critical", None)
+
+    disk_code, disk_msgs = _check_disks(state, now, args.min_free_gb, args.critical_free_gb)
+    code = code or disk_code
+    for m in disk_msgs:
+        print(m)
 
     _save_state(state)
     if code == 0 and age is not None and age <= args.max_age:

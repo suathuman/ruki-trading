@@ -239,6 +239,15 @@ kez daha bakar. Kurulmadı. Kurmak için LaunchAgent (LaunchDaemon değil: bildi
 Bilinen sınırlar: alarm bot ile aynı `alerts.jsonl`'a yazılır (bağımsız kanal değil, L062
 kısmen); bildirim yalnız bu Mac'te. Elle 15 dk'dan seyrek çalıştırma: uyanma sanılır.
 
+Disk: proje ve veri diskinde 5 GB'tan az boş yer → bildirim; 2 GB'tan az → kritik
+"DISK DOLUYOR" + bildirim; veri klasörü yoksa (SSD takılı değil) ya da disk okunamazsa →
+"DISK OKUNAMADI". Çıkış kodu `3` (kalp atışı `1` ve onaysız kritik `2` önce gelir).
+Disk tamamen doluysa izleyicinin kendi durum dosyası da yazılamaz: bildirim 30 dk yerine
+her turda (5 dk) gelir ve alarm satırı da yazılamayabilir; asıl kanal macOS bildirimidir.
+Kritik disk alarmı panoda `scripts/alerts.py --ack` ile onaylanana kadar görünür; işlem
+yapmayı engellemez. Bu yalnız izleyici tarafıdır: botun kendisinde disk eşiği kapısı
+(L056) hâlâ yok.
+
 ## Geri dönüş (bir şey ters giderse)
 
 ```bash

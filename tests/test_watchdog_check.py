@@ -28,6 +28,7 @@ def wd(tmp_path, monkeypatch):
     sent: list[tuple[str, str]] = []
     monkeypatch.setattr(mod, "notify", lambda title, body: sent.append((title, body)))
     monkeypatch.setattr(mod, "_sleep", lambda s: None)
+    monkeypatch.setattr(mod, "_free_bytes", lambda path: 500 * 2**30)  # bol yer
     mod.SENT = sent
     return mod
 
@@ -229,3 +230,127 @@ def test_stale_heartbeat_takes_precedence_over_old_critical(wd, tmp_path):
 def test_max_age_flag(wd, tmp_path):
     _beat(tmp_path, 100)
     assert wd.main(["--max-age", "60"]) == 1
+
+
+# --- L056: disk dolulugu (izleyici tarafi; canli yol degil) ---
+
+
+def _free(monkeypatch, wd, gb):
+    monkeypatch.setattr(wd, "_free_bytes", lambda path: int(gb * 2**30))
+
+
+def test_critical_low_disk_alerts_and_notifies(wd, tmp_path, monkeypatch):
+    _beat(tmp_path, 5)
+    _free(monkeypatch, wd, 1.5)
+    assert wd.main([]) == 3
+    assert len(wd.SENT) == 1 and "DISK DOLUYOR" in wd.SENT[0][0]
+    rows = _alerts(tmp_path)
+    assert len(rows) == 1 and rows[0]["severity"] == "critical"
+    assert rows[0]["text"].startswith("DISK DOLUYOR")
+
+
+def test_warning_low_disk_notifies_without_ledger_row(wd, tmp_path, monkeypatch):
+    _beat(tmp_path, 5)
+    _free(monkeypatch, wd, 3)
+    assert wd.main([]) == 3
+    assert len(wd.SENT) == 1 and "azaliyor" in wd.SENT[0][0]
+    assert _alerts(tmp_path) == []
+
+
+def test_low_disk_is_rate_limited_and_clears(wd, tmp_path, monkeypatch):
+    _beat(tmp_path, 5)
+    _free(monkeypatch, wd, 1)
+    wd.main([])
+    wd.main([])
+    assert len(wd.SENT) == 1
+    _free(monkeypatch, wd, 50)
+    assert wd.main([]) == 0
+    assert "disk" not in _state(tmp_path)
+
+
+def test_unreadable_disk_is_not_healthy(wd, tmp_path, monkeypatch):
+    _beat(tmp_path, 5)
+
+    def boom(path):
+        raise OSError("statvfs yok")
+
+    monkeypatch.setattr(wd, "_free_bytes", boom)
+    assert wd.main([]) == 3
+    assert len(wd.SENT) == 1 and "OKUNAMADI" in wd.SENT[0][0]
+    wd.main([])
+    assert len(wd.SENT) == 1  # oran sinirli
+
+
+def test_thresholds_flags(wd, tmp_path, monkeypatch):
+    _beat(tmp_path, 5)
+    _free(monkeypatch, wd, 8)
+    assert wd.main([]) == 0
+    assert wd.main(["--min-free-gb", "10"]) == 3
+    assert _alerts(tmp_path) == []
+    assert wd.main(["--min-free-gb", "20", "--critical-free-gb", "10"]) == 3
+
+
+def test_stale_heartbeat_outranks_low_disk_but_disk_still_notified(wd, tmp_path, monkeypatch):
+    _beat(tmp_path, 400)
+    _free(monkeypatch, wd, 1)
+    assert wd.main([]) == 1
+    assert {t for t, _ in wd.SENT} == {"Ruki: NABIZ YOK", "Ruki: DISK DOLUYOR"}
+
+
+def test_checks_smallest_of_project_and_data_disks(wd, tmp_path, monkeypatch):
+    _beat(tmp_path, 5)
+    seen = []
+
+    def free(path):
+        seen.append(Path(path))
+        return (1 if Path(path) == tmp_path else 100) * 2**30
+
+    monkeypatch.setattr(wd, "_free_bytes", free)
+    monkeypatch.setattr(wd, "_device", lambda p: hash(str(p)))  # iki ayri disk
+    assert wd.main([]) == 3
+    assert tmp_path in seen and wd.ROOT in seen
+    assert str(tmp_path) in wd.SENT[0][1]
+
+
+def test_missing_data_dir_is_not_measured_on_another_disk(wd, tmp_path, monkeypatch):
+    gone = tmp_path / "unplugged" / "heartbeat"
+    monkeypatch.setenv("RUKI_HEARTBEAT", str(gone))
+    seen = []
+    monkeypatch.setattr(wd, "_free_bytes", lambda path: seen.append(Path(path)) or 100 * 2**30)
+    wd.main([])
+    assert gone.parent not in seen
+    assert seen == [wd.ROOT]
+
+
+def test_warning_does_not_delay_critical_escalation(wd, tmp_path, monkeypatch):
+    _beat(tmp_path, 5)
+    _free(monkeypatch, wd, 4)
+    wd.main([])
+    _free(monkeypatch, wd, 1)
+    wd.main([])
+    assert [t for t, _ in wd.SENT] == ["Ruki: disk azaliyor", "Ruki: DISK DOLUYOR"]
+    assert len(_alerts(tmp_path)) == 1
+
+
+def test_missing_data_dir_is_reported(wd, tmp_path, monkeypatch):
+    monkeypatch.setenv("RUKI_HEARTBEAT", str(tmp_path / "unplugged" / "heartbeat"))
+    assert wd.main([]) in (1, 3)
+    assert any("OKUNAMADI" in t for t, _ in wd.SENT)
+
+
+def test_same_device_measured_once(wd, tmp_path, monkeypatch):
+    _beat(tmp_path, 5)
+    seen = []
+    monkeypatch.setattr(wd, "_device", lambda p: 1)
+    monkeypatch.setattr(wd, "_free_bytes", lambda path: seen.append(path) or 100 * 2**30)
+    wd.main([])
+    assert len(seen) == 1
+
+
+def test_free_bytes_reads_real_filesystem(tmp_path):
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("wd_real", ROOT / "scripts" / "watchdog_check.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    assert mod._free_bytes(tmp_path) > 0

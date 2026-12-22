@@ -10,6 +10,8 @@ Commit messages in the history are written in Turkish; entries below are summari
 - `scripts/watchdog_check.py`: an independent heartbeat and stale-critical-alert checker with a
   macOS notification, meant for its own launchd job (not installed automatically). No false
   alarm right after the Mac wakes; never touches the bot or broker.
+- Watchdog free-space check on the project and data disks: notification under 5 GB, critical
+  alert under 2 GB, alert when the data disk is missing or unreadable.
 - Research on similar systems from primary sources (`docs/arastirma/`): 13 open-source trading
   frameworks, a 56-row catalogue of how automated trading fails (SEC/FINRA/FCA orders, GitHub
   issues, quant pitfalls), broker/data API landscape for a Swiss-resident account, and 17
