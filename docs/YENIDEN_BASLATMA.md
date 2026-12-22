@@ -65,6 +65,7 @@ gözle doğrula. Yeniden başlatma süresince pozisyonları broker stopları kor
 | `fix/alerts-atomic` | Alarm defteri (`alerts.jsonl`) artık atomik yazılıyor: geçici dosya + fsync + `os.replace`; yazma yarıda kalırsa (ör. disk dolu) eski defter bayt bayt korunur, yazılamayan dosyanın izni korunur. Loki: MERGE. | İki pakette de var (22.12 sabah, disk boşaldıktan sonra doğrulandı). |
 | `fix/killswitch-undecodable` | Kontrol dosyasında ikili çöp (geçersiz UTF-8) ya da aşırı derin JSON artık botu açılışta/her tick'te istisnayla düşürmüyor; diğer bozuk dosyalar gibi giriş bloğu (fail-safe). Loki: MERGE. | Paketlerde **yok** (22.12'de hazırlandı). Eklemek için: `git merge --no-ff fix/killswitch-undecodable`. |
 | `fix/fx-sources` | Kur yedeği ölüydü (exchangerate.host artık anahtar istiyor, 401). Yerine ECB Data API (anahtarsız, resmi referans kuru, çapraz kur); birincil Frankfurter yeni alan adında. Kesintide aynı kur 5 dk yeniden sorulmaz (her aday ~50 sn beklemesin); bağlantı/okuma zaman aşımları ayrı. Loki: MERGE (iki tur). | Paketlerde **yok**. |
+| `fix/single-instance-lock` | Aynı hesapla iki orkestratör (launchd + elle başlatılan) artık çalışamaz: açılışta `data/ruki.lock` üzerinde `flock`; tutuluyorsa kritik alarm, 5 dk bekleme (launchd yeniden başlatma fırtınası olmasın), çıkış `3`; kilit kullanılamazsa çıkış `4`. Kilit çökmede kernel tarafından bırakılır. Loki: koşullu onay, koşullar karşılandı. | Paketlerde **yok**. İlk geçişte eski süreç kilit almaz (adım 2). |
 | `fix/reconcile-tolerance` | Mutabakat okuma hatası (5xx/zaman aşımı): 1. ve 2. ardışık hatada yalnızca yeni girişler durur ve tek uyarı gider; 3. ardışık hatada (60 sn aralıkla yaklaşık 2 dk) kill switch eskisi gibi devreye girer. Kill temizliği artık bir kapatma hata verince diğerlerini atlamıyor. Operatör duraklatması ve kill asla otomatik kalkmaz. Zaman aşımı ve bağlantı hataları da aynı yoldan geçer; operatörün `--resume`'u okuma hatası sürerken girişleri açmaz. Loki: MERGE (iki tur). | **Senin kararın** (güvenlik tetiğini gevşetir). Paketin üstüne ayrıca: `git merge --no-ff fix/reconcile-tolerance`. Güncel paketlerle çakışmasız; testler 3410 / 3435 geçti (22.12, ws-keepalive eklenmiş güncel paketlerle). |
 | `fix/ws-keepalive` | WebSocket'e 25 sn'de bir ping: boş bağlantının 60 sn'de kopmasını önler. **22.12 düzeltmesi:** dal adı yanlışlıkla bir doküman commit'ini gösteriyordu; asıl düzeltme (`d35019f`, `248f87f`) paketlerde **yoktu**. Dal ileri alındı (fast-forward, hiçbir şey silinmedi) ve iki pakete birleştirildi. Loki: MERGE. | İki pakette de var. Başarı ölçütü: boşta `WS koptu` satırları kesilmeli. |
 
@@ -128,8 +129,13 @@ Alıp almamak senin kararın; almazsan bugünkü davranış sürer. Dalın yapt�
 
 ```bash
 launchctl kickstart -k gui/$(id -u)/com.ruki.trader
+pgrep -fl "src.orchestrator"   # TEK satır görmelisin
 tail -f logs/ruki.log
 ```
+
+`fix/single-instance-lock` pakete eklendiyse bile **ilk geçişte** ona güvenme: çalışan
+eski kod (`8c33f6e`) kilit almaz, yeni süreç kilidi alır ve ikisi birden işlem yapabilir.
+`kickstart -k` eskisini öldürür; `pgrep` ile tek süreç kaldığını doğrula.
 
 Açılışta şunları görmelisin:
 
@@ -216,6 +222,22 @@ Bu dosyayı okuduğun an bot hâlâ eski koddaysa `--killswitch` **hiçbir şey
 yapmaz**; acil durumda `--flatten` kullan.
 
 ---
+
+## İzleyici (watchdog) — isteğe bağlı, senin kararın
+
+`scripts/watchdog_check.py` (`main`'de, 22.12) bottan **bağımsız** çalışır: kalp atışı
+5 dk'dan eskiyse (ya da dosya yoksa) kritik "NABIZ YOK" alarmı ve macOS bildirimi; 30 dk'dan
+eski onaysız kritik alarm varsa yeniden bildirim. Brokera ve bota dokunmaz. Mac uykudan
+uyanınca ilk turda alarm vermez; eski görünen kalp atışına alarmdan önce 30 sn sonra bir
+kez daha bakar. Kurulmadı. Kurmak için LaunchAgent (LaunchDaemon değil: bildirim GUI ister),
+`StartInterval` 300, `WorkingDirectory` = ana `Ruki` klasörü (çalışma kopyası değil):
+
+```bash
+.venv/bin/python scripts/watchdog_check.py   # elle bir kez dene: "saglikli ..." görmelisin
+```
+
+Bilinen sınırlar: alarm bot ile aynı `alerts.jsonl`'a yazılır (bağımsız kanal değil, L062
+kısmen); bildirim yalnız bu Mac'te. Elle 15 dk'dan seyrek çalıştırma: uyanma sanılır.
 
 ## Geri dönüş (bir şey ters giderse)
 
