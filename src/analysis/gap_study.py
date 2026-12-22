@@ -37,6 +37,8 @@ class GapEvent:
 
     ticker: str
     filing_date: date
+    """Olay gunu T: kabul zamaninin ET takvim gunu (EDGAR filingDate DEGIL;
+    17:30 ET sonrasi kabullerde EDGAR bir sonraki is gununu yazar)."""
     next_session: date
     gap_pct: float
     """close(T) -> open(T+1). ISLENEMEZ — bilgi amacli."""
@@ -208,6 +210,55 @@ def render_timing(distribution: dict) -> str:
     return "\n".join(lines)
 
 
+def et_session_date(stamp):  # noqa: ANN001
+    """Kabul damgasinin ET takvim gunu. Saat dilimsiz damga UTC kabul edilir."""
+    return (stamp if stamp.tzinfo else stamp.replace(tzinfo=UTC)).astimezone(_ET).date()
+
+
+def group_after_close_filings(
+    by_date,  # noqa: ANN001 — dict[date, list[Filing]]
+    filter_fn=None,  # noqa: ANN001
+    after_hours_from_et_hour: int = 15,
+) -> dict[date, list]:
+    """Kapanis sonrasi dosyalamalari ET KABUL GUNUNE gore gruplar.
+
+    Olay gunu T = kabulun ET takvim gunu (`Filing.filing_date` DEGIL):
+    EDGAR, 17:30 ET sonrasi kabulleri SONRAKI is gunune tarihler; kis
+    20:00 ET (= ertesi gun 01:00Z) bir kabul filingDate'te Jan-11 olur
+    ama gercek gece boslugu Jan-10 kapanis -> Jan-11 acilistir. Cuma
+    aksami kabul, filingDate'te Pazartesi'dir. Grup, ET gunundeki en gec
+    dosyalama `after_hours_from_et_hour`'a ulasiyorsa tutulur. Zaman
+    damgasiz dosyalamalar yalniz ayni `filing_date`'li bir zamanli grupa
+    katilir (kendi basina olay kurmaz).
+    """
+    timed: dict[date, list] = {}
+    untimed: list = []
+    for filings in by_date.values():
+        for f in filings:
+            if filter_fn is not None and not filter_fn(f):
+                continue
+            if f.acceptance_datetime:
+                timed.setdefault(et_session_date(f.acceptance_datetime), []).append(f)
+            else:
+                untimed.append(f)
+    for f in untimed:
+        if f.filing_date in timed:
+            timed[f.filing_date].append(f)
+    def latest_et_hour(group: list) -> int:
+        return max(
+            (f.acceptance_datetime if f.acceptance_datetime.tzinfo
+             else f.acceptance_datetime.replace(tzinfo=UTC)).astimezone(_ET).hour
+            for f in group
+            if f.acceptance_datetime
+        )
+
+    return {
+        anchor: group
+        for anchor, group in timed.items()
+        if latest_et_hour(group) >= after_hours_from_et_hour
+    }
+
+
 def build_gap_events(
     calendar,  # noqa: ANN001 — EventCalendar
     data: dict[str, pd.DataFrame],
@@ -245,24 +296,12 @@ def build_gap_events(
         volumes = frame["volume"].to_numpy()
         vol_ma = pd.Series(volumes).rolling(volume_lookback, min_periods=5).mean().to_numpy()
 
-        for filing_date, filings in by_date.items():
-            selected = [f for f in filings if filter_fn is None or filter_fn(f)]
-            if not selected:
-                continue
-
-            # Kapanis sonrasi mi? Zaman damgasi yoksa dahil ETME —
-            # varsayimla siniflandirmak olcumu kirletir.
-            # acceptance_datetime: saat yoksa None. (timestamp_utc saatsizde gece
-            # yarisi UTC dondurur = 19:00 ET; ET karsilastirmada sahte 'kapanis sonrasi'.)
-            timestamps = [f.acceptance_datetime for f in selected if f.acceptance_datetime]
-            if not timestamps:
-                continue
-            # Saat dilimsiz damga UTC kabul edilir; karsilastirma ET saatiyle.
-            et_hours = [(t if t.tzinfo else t.replace(tzinfo=UTC)).astimezone(_ET).hour for t in timestamps]
-            if max(et_hours) < after_hours_from_et_hour:
-                continue
-
-            i = idx_of.get(filing_date)
+        # Olay gunu = kabulun ET takvim gunu. O gunun gunluk mumu yoksa
+        # (hafta sonu/tatil) olay ATLANIR — tahmin edilmez.
+        for anchor_date, selected in group_after_close_filings(
+            by_date, filter_fn, after_hours_from_et_hour
+        ).items():
+            i = idx_of.get(anchor_date)
             if i is None or i + 5 >= len(closes):
                 continue
 
@@ -278,7 +317,7 @@ def build_gap_events(
             events.append(
                 GapEvent(
                     ticker=ticker,
-                    filing_date=filing_date,
+                    filing_date=anchor_date,
                     next_session=days[i + 1],
                     gap_pct=float(open_next / close_t - 1),
                     intraday_pct=float(close_next / open_next - 1),

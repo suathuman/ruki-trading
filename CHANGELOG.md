@@ -81,6 +81,8 @@ Commit messages in the history are written in Turkish; entries below are summari
 - Intraday gap study buckets bars by US/Eastern session (winter sessions were shifted an
   hour); both gap studies use a 15:00 ET after-hours threshold instead of 19:00 UTC.
   Re-run any winter-period results.
+- Gap studies anchor after-close filings on the US/Eastern acceptance day; filings accepted
+  after 17:30 ET (EDGAR dates them to the next business day) were measured one day late.
 - Hypothesis learning: synonym matching now folds Turkish characters and accepts common
   inflection suffixes ("kırılım", "breakoutlar", "Boğa Bayrağı" map to their canonical setup);
   when setups from different groups appear, the first one in the text wins.

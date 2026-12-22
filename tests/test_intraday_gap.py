@@ -309,3 +309,65 @@ def test_yaz_sonucu_degismez_ve_eski_utc_parametresi_calisir():
     assert new[0].session_date == days[3]
     assert new[0].bar_minutes.tolist() == list(range(15, 391, 15))
     np.testing.assert_allclose(new[0].bar_returns, legacy[0].bar_returns)
+
+
+# --- Olay gunu = kabulun ET takvim gunu (filing_date degil) ---------------
+
+
+def _anchor_setup(days: list[date]):
+    bars = _et_bars(days)
+    return bars, _daily(bars)
+
+
+def _accepted(acc_utc: datetime, filing_date: date) -> Filing:
+    return Filing(
+        ticker="TEST", cik="1", form="8-K", filing_date=filing_date,
+        accession=f"a{acc_utc.isoformat()}", items=("2.02",), acceptance_datetime=acc_utc,
+    )
+
+
+def _run(bars, daily, filing: Filing):
+    calendar = EventCalendar()
+    calendar.add(filing)
+    return build_intraday_events(calendar, {"TEST": bars}, {"TEST": daily})
+
+
+def _expected_gap(bars, daily, prior: date, session: date) -> float:
+    dd = [pd.Timestamp(t).date() for t in daily["ts"]]
+    prior_close = float(daily["close"].iloc[dd.index(prior)])
+    ts = pd.to_datetime(bars["ts"], utc=True).dt.tz_convert(_ET)
+    first = bars[(ts.dt.date == session)].iloc[0]
+    return float(first["open"]) / prior_close - 1
+
+
+def test_kis_20_et_kabul_onceki_gunun_kapanisindan_hesaplanir():
+    days = [date(2024, 1, d) for d in (8, 9, 10, 11, 12)]
+    bars, daily = _anchor_setup(days)
+    # Jan-10 20:00 ET = Jan-11T01:00Z; filingDate = Jan-11.
+    (e,) = _run(bars, daily, _accepted(datetime(2024, 1, 11, 1, tzinfo=UTC), date(2024, 1, 11)))
+    assert e.session_date == date(2024, 1, 11)
+    assert e.gap_pct == pytest.approx(_expected_gap(bars, daily, date(2024, 1, 10), date(2024, 1, 11)))
+
+
+def test_cuma_aksami_kabul_pazartesi_bosluguna_eslenir():
+    days = [date(2024, 1, d) for d in (17, 18, 19, 22, 23)]
+    bars, daily = _anchor_setup(days)
+    # Cuma Jan-19 20:00 ET = Cmt Jan-20T01:00Z; filingDate = Pzt Jan-22.
+    (e,) = _run(bars, daily, _accepted(datetime(2024, 1, 20, 1, tzinfo=UTC), date(2024, 1, 22)))
+    assert e.session_date == date(2024, 1, 22)
+    assert e.gap_pct == pytest.approx(_expected_gap(bars, daily, date(2024, 1, 19), date(2024, 1, 22)))
+
+
+def test_yaz_16_30_et_kabul_degismez():
+    days = [date(2024, 7, d) for d in (9, 10, 11, 12)]
+    bars, daily = _anchor_setup(days)
+    (e,) = _run(bars, daily, _accepted(datetime(2024, 7, 10, 20, 30, tzinfo=UTC), date(2024, 7, 10)))
+    assert e.session_date == date(2024, 7, 11)
+    assert e.gap_pct == pytest.approx(_expected_gap(bars, daily, date(2024, 7, 10), date(2024, 7, 11)))
+
+
+def test_ET_gunu_mum_yoksa_olay_atlanir():
+    days = [date(2024, 1, d) for d in (17, 18, 19, 22, 23)]
+    bars, daily = _anchor_setup(days)
+    # Cumartesi 16:00 ET; filingDate Pzt (mum var) — yine de atlanir.
+    assert _run(bars, daily, _accepted(datetime(2024, 1, 20, 21, tzinfo=UTC), date(2024, 1, 22))) == []

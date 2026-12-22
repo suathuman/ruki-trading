@@ -26,6 +26,7 @@ from zoneinfo import ZoneInfo
 import numpy as np
 import pandas as pd
 
+from src.analysis.gap_study import group_after_close_filings
 from src.utils.session_lookup import next_session_after
 
 # Seans, ET (America/New_York) yerel dakika cinsinden. UTC karsiligi yazin
@@ -194,14 +195,11 @@ def build_intraday_events(
         daily_index = {d: i for i, d in enumerate(daily_days)}
         daily_closes = daily_frame["close"].to_numpy()
 
-        for filing_date, filings in by_date.items():
-            selected = [f for f in filings if filter_fn is None or filter_fn(f)]
-            if not selected:
-                continue
-            stamps = [f.acceptance_datetime for f in selected if f.acceptance_datetime]
-            if not stamps or max(_et_hour(t) for t in stamps) < after_hours_from_et_hour:
-                continue
-
+        # Olay gunu = kabulun ET takvim gunu (Filing.filing_date degil; bkz.
+        # group_after_close_filings). Gunun gunluk mumu yoksa olay atlanir.
+        for filing_date, _selected in group_after_close_filings(
+            by_date, filter_fn, after_hours_from_et_hour
+        ).items():
             # Dosyalama gununden SONRAKI ilk seans — SINIRLI ileri bakis.
             #
             # Naif `min(d for d in by_session if d > filing_date)` kalibi,
