@@ -1,9 +1,39 @@
 # Başında Durulan Yeniden Başlatma — Runbook
 
-Çalışan bot (launchd `com.ruki.trader`) **2026-12-19 15:11**'de başladı.
-O anki kod `8c33f6e` commit'idir. Bu tarihten sonra `main`'e giren yaklaşık 20
-canlı yol değişikliği, **bir sonraki yeniden başlatmada hep birlikte** yüklenecek.
-Bu belge o yeniden başlatmayı güvenle yapmak içindir.
+> **DURUM DEĞİŞTİ (2026-12-23): bot plansız olarak yeni kodla açıldı.**
+> Bilgisayar 22→23 Aralık gecesi zorla kapandı (yeniden açılış 00:17). launchd botu
+> **2026-12-23 08:44:31**'de kendiliğinden başlattı (PID 3684) ve o an `main` ne ise onu
+> yükledi: `a98a259`. Yani aşağıda "bir sonraki yeniden başlatmada yüklenecek" denen
+> ~20 canlı yol değişikliği (`8c33f6e..a98a259`, `src/` altında 51 dosya) **şu an çalışıyor**.
+> Başında durulmadı; 1. adımdaki duraklatma **yapılmadı**.
+>
+> Açılışta görülenler (yalnız okundu, hiçbir şeye dokunulmadı):
+> - `Ruki basladi — ortam demo, broker capital_com, ozkaynak 2000.00` ve kaldıraç merdiveni
+>   uyarısı geldi; `Yeniden baslatma: N pozisyon sahiplenildi` satırı **yok** (brokerda açık
+>   pozisyon görülmedi). Hata izi (traceback) yok, süreç tek ve ayakta.
+> - `data/risk_state.json` bu açılışta **config değerlerinden** oluştu (özkaynak 2000, tüm
+>   sayaçlar 0). Postgres kapalı olduğu için işlem geçmişiyle karşılaştırılamadı.
+>   Sonucu: bekleyen `fix/startup-fail-closed` dalındaki "dosya yok ama geçmişte işlem var"
+>   (L031) kontrolü artık **tetiklenmez**, çünkü dosya var.
+> - `data/control_state.json` yok. Bu normal: dosya yalnız duraklatma/kill olayında yazılır;
+>   yokluğu "duraklatılmamış, kill switch kapalı" demektir. (5. adımdaki "ikisi de oluşmuş
+>   olmalı" cümlesi bu dosya için yanlış.)
+> - Taramalar hâlâ `740 sembol -> 0 aday` (Postgres kapalı), yani bot işlem açamıyor.
+> - İlk 12 dakikada ağ sorunluydu (DNS/zaman aşımı, WS 17 kez koptu); 08:57'de oturum
+>   yeniden açıldı. Sonrası bilinen ~60 sn'lik WS kopması.
+>
+> **Şimdi dikkat edilecek tek şey:** bot duraklatılmış DEĞİL. Docker/Postgres'i açmadan
+> **önce** mutlaka `.venv/bin/python scripts/control.py --pause` çalıştır (`docker-compose.yml`'de
+> `restart: unless-stopped` var: Docker Desktop'ı başka bir iş için açmak bile `ruki-postgres`'i
+> kendiliğinden başlatabilir); yoksa bot Ekim'de
+> kalmış mumlarla hemen sinyal üretebilir (aşağıdaki "Bayat veri koruması yok" notu).
+> Sonra 3. adımdan devam et (1. ve 2. adım artık geçersiz; 2. adım fiilen oldu).
+> Eski koda dönmek istersen "Geri dönüş" bölümü aynen geçerli.
+
+Önceki durum (tarihçe): bot (launchd `com.ruki.trader`) **2026-12-19 15:11**'de `8c33f6e`
+koduyla başlamıştı. O tarihten sonra `main`'e giren yaklaşık 20 canlı yol değişikliği
+bir sonraki yeniden başlatmada hep birlikte yüklenecekti; bu belge o yeniden başlatmayı
+güvenle yapmak için yazıldı. Yukarıdaki nota göre bu geçiş 23.12'de plansız gerçekleşti.
 
 **Ne zaman:** Piyasa kapalıyken; en iyisi Cumartesi. Hafta içi ABD seansı dışında
 da olur, ama açık pozisyonu olan bir sembolün seansı açıkken yapma.
@@ -86,6 +116,44 @@ kod: hesap para birimi öğrenilince `_last_fx_rate` önbelleği temizlenir (yer
   `--resume` gerektirmez; koşul düzelince kendiliğinden kalkar. `scripts/status.py` depo blokunu
   göstermez: girişlerin neden reddedildiğini `logs/ruki.log`'da red sebebinden oku.
 
+## Tam paket denemesi v5: `deneme-yb-tum-v5` (23.12, senin kararın)
+
+Dal ucu `6306663`. İçerik: `deneme-yb-tum-v4` + `fix/vanished-no-guess` (`0c6c907`, L013) +
+`fix/startup-fail-closed` (`79a2d8e`, L006/L031) + `fix/inflight-persist` (`06bd5e9`, L003) + iki
+birleştirme düzeltmesi. 4052 test geçti (gerçek veritabanından yalıtılmış koşu), ruff ve mypy temiz.
+Loki 2 tur: birleştirmelerde kaybolan kod yok → **paket hazır, bir koşulla** (aşağıdaki elle adımlar).
+`deneme-yb-tum-v4` artık geçersiz: bu üç dalın son hallerini içermiyor.
+
+Birleştirmede eklenen iki düzeltme (yalnız bu dalda): (1) açılışta hem broker hem veritabanı
+okunamazsa, veritabanı düzelince giriş bloğu artık L006/L031 kontrolü bitmeden kalkmaz; red metni
+`ACILIS KONTROLU BEKLIYOR`, 10 dakikada çözülmezse tek kritik. (2) Veritabanı iyileşince açık
+pozisyonlar bilinen araç koduyla (`pos.epic`) yeniden kaydedilir.
+
+**Bu makinede yüklemeden önce yapılacaklar (koşul).** 23.12 itibarıyla durum: Postgres açık, bot
+duraklatılmış, `positions` tablosunda iki bayat `is_open=true` satırı var (CASY ve ESTC, ikisi de
+2026-09-14 açılışlı; brokerda yoklar), `data/risk_state.json` config'ten işaretsiz (özkaynak 2000).
+Hiçbir şey yapmadan yükleyip `--resume` verirsen: iki satır açık kalır, özkaynak 2000 kabul edilir ve
+aynı hissede açılan yeni pozisyon eski satırı devralıp **2026-09-14 açılış tarihini** alır; sonraki
+yeniden başlatmada süre çıkışı onu hemen kapatır. Doğru sıra:
+
+1. `launchctl unload ~/Library/LaunchAgents/com.ruki.trader.plist`
+2. Kopyala (silme yok): `data/risk_state.json` ve `positions` + `trades` tablolarının `pg_dump` yedeği.
+3. Capital.com'da hesabın boş olduğunu doğrula; CASY ve ESTC'nin nasıl kapandığına ve bakiyeye bak.
+4. İki satırı **kapat, silme**: `UPDATE positions SET is_open=false WHERE is_open AND ticker IN ('CASY','ESTC');`
+5. `risk_state.json`'da `equity` ve `peak_equity`'yi gerçek değerlere getir (tepe ≥ özkaynak). Tepeyi
+   düşürmek geçmiş düşüşü unutturur; karar senin. İstersen `"requires_resume": true` de ekle: açılışta
+   blok koyar, ama doğru özkaynağı o hesaplamaz, yalnız bu elle düzeltme hesaplar.
+6. Paket kodunu çalışma kopyasına al, `launchctl load ...`. Beklenen: duraklatma sürer,
+   `stored_vs_empty_broker` alarmı **yok**, işareti eklediysen tek `risk_state` kritik alarmı.
+7. Mum tazeliğini kontrol et (3. adım), sonra `--resume`.
+
+Bilinen açıklar (paketi engellemez): bayat açık satırın yeni pozisyonca devralınması `main`'de de var
+(`position_store` için ayrı düzeltme dalı gerekir; satırlar kapatılırsa tetiklenmez); yalnız işlem
+sayımı okunamazken (yazma çalışıyor) L031 kontrolü bekler ama giriş açıktır; blok tutulurken yeni bir
+veritabanı kesintisi ikinci bir alarm üretmez; beklemedeki ("vanished") pozisyon girişleri
+`/pause` gerekçesiyle durdurur. Açılış sınaması yeniden başlatmada `positions` tablosuna
+`__RUKI_PROBE__` adlı kapalı bir satır yazar (normal).
+
 ## Hazır bekleyen dallar (incelendi, main'e alınmadı)
 
 | Dal | Ne yapar | Ne zaman |
@@ -115,8 +183,10 @@ kod: hesap para birimi öğrenilince `_last_fx_rate` önbelleği temizlenir (yer
 | `fix/stream-unknown-msg` | L046 (WS kısmı): tanınmayan/çözülemeyen WebSocket mesajları artık sessizce yutulmuyor: sayaç `ws_unknown_messages`, hedef başına ilk örnek (gizli anahtarlar maskelenmiş, 200 karakter), dakikada >5 ise en fazla 10 dk'da bir uyarı; abonelik onayında ERROR durumu hemen uyarılır. Bozuk/derin iç içe mesaj artık bağlantıyı düşürmez. Alım-satım kararı değişmez. Loki 3 tur → MERGE. | Paketle birlikte alınabilir. `fix/quote-future-ts` ile yalnız kontrol listesi belgesinde elle çözülecek çakışma var. REST `positions` şeması (L001) açık. |
 | `fix/equity-drift-alarm` | L034 (yalnız gözlem): açılıştan sonraki ilk tick ve sonra saatte bir, botun gerçekleşmiş özkaynağı ile Capital.com hesabının `balance` değeri (açık pozisyon kâr/zararı hariç) karşılaştırılır; fark %2'yi aşarsa bir kritik alarm (`equity_drift`), sonra 24 saatte bir veya fark 2 puan daha büyürse tekrar. **Hiçbir şeyi düzeltmez**, boyut/risk değişmez. Yalnız Capital.com (Alpaca `balance`=nakit olduğu için kapalı). Son mutabakat temiz ve ≤90 sn değilse ya da son 20 sn'de dolum olduysa atlanır (atlamalar yalnız debug log — sessiz log "fark yok" demek değildir). Loki 2 tur → MERGE. | Paketle alınabilir. **İlk açılışta büyük olasılıkla alarm verir:** başlangıç özkaynağı config'teki `initial_equity_usd` (2000) — gerçek demo bakiyesi ~2000 CHF değilse fark gerçektir; ya kabul et ya da (senin kararın) config'i gerçek bakiyeye çek. Swap/komisyon yerelde yok, fark zamanla büyür ve alarm 24 saatte bir tekrarlar. Demo'da bir kez doğrula: açık pozisyonla `balance` gerçekten kâr/zararı içermiyor mu. `fix/fx-unknown-not-one`'dan sonra birleştir (reconciliation.py yan yana çakışma). |
 | `fix/inflight-lost-confirm` | L004: uçuştaki emrin kilidi artık tek bir "broker'da hiçbir şey yok" okumasıyla kalkmaz; ≥60 sn arayla 3 ardışık boş okuma gerekir (~3 dk; okuma hatası sayılmaz). Kalkan emir "kayıp" listesine girer (bellekte, 24 sa). Sonradan beliren hayalet pozisyon **yalnız broker'ın onayladığı gerçek dealId eşleşirse** sahiplenilir; boyutla asla. Doğrulanamayan aday için kritik ipucu: "olasi kayip emir … dogrulanamadi, elle kontrol et". Kilit sırasında dolum: kimlik biliniyorsa yalnız o deal; bilinmiyorsa yalnız tek ve aynı yönlü pozisyon, birden fazlaysa kilit tutulur + kritik "dogrulanamayan dolum adayi". Loki 3 tur → MERGE. | Paketle alınabilir. "dogrulanamayan dolum adayi" alarmında kilit kendiliğinden kalkmaz: broker'daki pozisyonları elle kontrol et. Hesap aynı yöndeki emri mevcut pozisyonla birleştiriyorsa (hedging kapalı) elle açtığın pozisyon da bot'un pozisyonuyla birlikte sahiplenilebilir — hesap ayarını kontrol et. `fix/trailing-stop-verify` ve `yb-duzeltmeler` ile `src/orchestrator.py`'de yan yana çakışma (ikisini de koru). |
-| `fix/startup-fail-closed` | L006 + L031: açılışta yeni girişi kapatan üç blok (kill/kapama yok, çıkışlar ve stoplar sürer): (1) veritabanında açık kayıt var ama broker listesi boş → kritik, tickerlar listelenir; (2) açılışta broker okunamadı → kritik, ilk başarılı okumada (pozisyonlar sahiplenildikten sonra) kendiliğinden kalkar; (3) `data/risk_state.json` yok/bozuk ama defterde işlem var → kritik; özkaynak/tepe config'ten gelir. Red sebebi "ACILIS FAIL-CLOSED …" olarak görünür. Loki 4 tur → MERGE. | **`--resume` anlamı değişir:** (3) için `--resume` mevcut (config tabanlı) özkaynak/tepeyi kalıcı durum olarak yazar — yalnız config özkaynağı doğruysa çalıştır. (1) için `--resume` bloğu hemen kaldırmaz: bot ~15 sn içinde iki boş broker okuması + hesap kontrolü yapar (açık emir yok, bakiye/özkaynak >0 ve eşit, kullanılan marj ~0); temizse kayıt setini `data/startup_ack.json`'a yazar (kritik bildirim, 30 gün geçerli) ve girişi açar; sonraki açılışlarda aynı set bloklamaz. Reddedilirse sebep red metninde ("onay reddedildi: … — yeni --resume gerekir"). Kayıtlar asla kapatılmaz. **Demo'da bir kez doğrula:** pozisyonsuz hesapta Capital `deposit` (kullanılan marj) 0 mı — değilse onay her seferinde reddedilir. Veritabanı okunamazken (1) çalışmaz; o kısım `fix/persist-failure-blocks` ile birlikte anlam kazanır (önce o birleştirilmeli). `fix/persist-failure-blocks` ve `deneme-yb-tum-v3` ile `src/orchestrator.py` (1) ve `src/risk/killswitch.py` (3) yan yana çakışma: ikisini de koru, `is_paused`'ta terimleri OR'la. |
+| `fix/startup-fail-closed` | L006 + L031: açılışta yeni girişi kapatan üç blok (kill/kapama yok, çıkışlar ve stoplar sürer): (1) veritabanında açık kayıt var ama broker listesi boş → kritik, tickerlar listelenir; (2) açılışta broker okunamadı → kritik, ilk başarılı okumada (pozisyonlar sahiplenildikten sonra) kendiliğinden kalkar; (3) `data/risk_state.json` yok/bozuk ama defterde işlem var → kritik; özkaynak/tepe config'ten gelir. Red sebebi "ACILIS FAIL-CLOSED …" olarak görünür. **23.12 eki (dal ucu `79a2d8e`, 3553 passed):** veritabanı okunamazken (1) ve (3) ertelenir, 60 sn'de bir yeniden denenir; bu sürede risk dosyası atlanmaz, `"provisional": true` işaretiyle yazılır (sayaçlar yeniden başlatmada korunur, kontrol yine çalışır; işlem sayısı 0 çıkınca ya da `--resume` ile işaret kalkar). (3) bloğu artık dosyaya `"requires_resume": true` olarak yazılır ve yeniden başlatmada da sürer; **yalnız `--resume` kaldırır**. Okunamayan (izin/disk hatası) dosyanın üzerine hiç yazılmaz; bozuk dosya önce bayt bayt doğrulanan bir kopyaya alınır. Mock çalıştırma işareti kaldırmaz. Loki 7 tur → MERGE. | **`--resume` anlamı değişir:** (3) için `--resume` mevcut (config tabanlı) özkaynak/tepeyi kalıcı durum olarak yazar — yalnız config özkaynağı doğruysa çalıştır. (1) için `--resume` bloğu hemen kaldırmaz: bot ~15 sn içinde iki boş broker okuması + hesap kontrolü yapar (açık emir yok, bakiye/özkaynak >0 ve eşit, kullanılan marj ~0); temizse kayıt setini `data/startup_ack.json`'a yazar (kritik bildirim, 30 gün geçerli) ve girişi açar; sonraki açılışlarda aynı set bloklamaz. Reddedilirse sebep red metninde ("onay reddedildi: … — yeni --resume gerekir"). Kayıtlar asla kapatılmaz. **Demo'da bir kez doğrula:** pozisyonsuz hesapta Capital `deposit` (kullanılan marj) 0 mı — değilse onay her seferinde reddedilir. Veritabanı okunamazken (1) çalışmaz; o kısım `fix/persist-failure-blocks` ile birlikte anlam kazanır (önce o birleştirilmeli). `fix/persist-failure-blocks` ve `deneme-yb-tum-v3` ile `src/orchestrator.py` (1) ve `src/risk/killswitch.py` (3) yan yana çakışma: ikisini de koru, `is_paused`'ta terimleri OR'la. **Bu makinede yüklemeden önce (23.12):** `data/risk_state.json` 23.12 08:44'te config'ten, işaretsiz oluştu; bu dal onu gerçek geçmiş sayar ve (3) kontrolü hiç çalışmaz. Kontrolün çalışmasını istiyorsan sıra şu: `launchctl unload ~/Library/LaunchAgents/com.ruki.trader.plist` (yalnız süreci öldürmek yetmez: launchd 30 sn içinde yeniden başlatır ve `main`'deki kod işareti tanımadığı için ilk yazışta siler) → dosyayı kopyala (silme/taşıma yok) → içine `"requires_resume": true` ekle → bu dalı içeren kodu çalışma kopyasına al → `launchctl load ~/Library/LaunchAgents/com.ruki.trader.plist` → özkaynak/tepeyi broker ile karşılaştır, gerekiyorsa bot yine `unload` edilmişken düzelt → `--resume`. Eski kod işareti ilk yazışta siler; eski koda dönüş bloğu da kaldırır. Bilinen açıklar: dosya okunamazken gerçekleşen K/Z kaydedilmez (yeniden başlatmadan önce broker özkaynağına bak); bot çalışırken dosyayı elle düzeltme, üzerine yazılır (önce durdur); mock çalıştırmalar aynı dosya yolunu kullanır. |
 | `fix/vanished-no-guess` | L013: kapatma brokerdan 404 ("zaten yok") alırsa bot artık **tahmini fiyatla kapanış yazmaz**. Pozisyon "beklemede" tutulur (defter/özkaynak değişmez, süre çıkışı/takip stopu atlar, aynı tickera yeni giriş kapalı); her 30 sn brokere sorulur: listede yeniden varsa kapatma ~15 dk sonra tekrar denenir; yoksa broker geçmişindeki **gerçek** kapanış fiyatıyla yazılır (7 günlük pencere; `fix/closed-trade-lookback` bu dala birleştirildi). 30 dk içinde fiyat gelmezse tek kritik; liste açık deyip kapatma 3 kez 404 alırsa tek kritik "elle kontrol". Loki 2 tur → MERGE. | Paketle alınabilir; `fix/closed-trade-lookback` ayrıca alınmasına gerek yok (içinde). Bilinen açıklar: mutabakatın MISSING yolu (beklemede olmayan pozisyon) hâlâ tahminle kapatır; beklemedeki pozisyonu bırakmak için komut yok; yeniden başlatma beklemeyi unutur (eski DB satırını `fix/startup-fail-closed` L006 kontrolü yakalar). Bekleme sürerken mutabakat her dakika uyumsuzluk bildirir ve girişler duraklatılır. Logda "TRADE satiri var" uyarısı görürsen o kapanışın fiyatını elle kontrol et. `fix/trailing-stop-verify` ile `constants.py`, paketle `orchestrator.py` yan yana çakışma (ikisini de koru). |
+| `fix/inflight-persist` | L003: emir brokere **gönderilmeden önce** kaydı `data/inflight.json`'a yazılır; yazılamazsa emir gönderilmez (kritik). Yeniden başlatmada kayıtlar yaşına bakılmadan kilit olarak geri gelir ve aynı giriş ikinci kez gönderilmez; kilidi yalnız broker okumaları çözer. Dosya bozuksa kopyalanır (silinmez), tüm yeni girişler ilk sağlam broker okumasına kadar kapalı kalır; açılırken brokerdeki her bekleyen emir için kilit kurulur (long/short doğru yer tutucu; kurulamazsa da kilit kalır, döngü çökmez). Yer tutucu kilitten gelen dolum, brokerda stop/hedef yoksa **sahiplenilmez**: tek kritik "stopsuz gec dolum, elle kontrol" + duraklatma. Aynı hissede ikinci dolum ya da aynı araca farklı adla giriş (ör. `ALB` / `ALB-PA`) engellenir. Dal ucu `06bd5e9`, 3547 passed. Loki 4 tur → MERGE. | `fix/inflight-lost-confirm` (L004) bu dalın içinde; ayrıca alınmasına gerek yok. L003 "kısmen" kalır: Capital.com'un kendi çift-emir koruması (emir referansı) hâlâ kullanılmıyor, önce demoda denenmeli. Yalnız sahte broker ile doğrulandı. Bilinen küçük açıklar (hepsi aynı ön ekli iki araç, ör. `ABC.US` / `ABC.L`, gerektirir): böyle tutulan pozisyonun fiyat akışı yanlış araca bağlanabilir; yeniden başlatmada ikisinden biri atlanıp "hayalet" olur ve bot duraklar; kodsuz bekleyen emir alarmı, alarm dosyası okunamıyorsa gönderilemez. Botun kendi emirleri `/workingorders`'ta görünmez; bozuk dosya sonrası kilitler yalnız elle girilmiş bekleyen emirleri kapsar. `deneme-yb-tum-v4` bu dalı **içermiyor**. |
+| `fix/ledger-truth` | İşlem defteri doğru yazılır (botun kendi işlemlerinden öğrenmesinin ön koşulu): (1) kapanış analizi artık **kendi satırına** yazılır — önce kayıt, sonra tam o satır; "aynı hissenin son işlemi" yedeği kaldırıldı, var olan analizin üzerine yazılmaz (canlı veride ESTC ve BURL'de analiz bir önceki işleme damgalanmıştı); (2) broker stop/hedef dolumları **gerçek** kapanış fiyatıyla STOP / TARGET olarak ayrılır, tahmini fiyatta RECONCILE kalır; (3) beklenen değer (dolan miktara ölçekli) ve birleşme skoru gerçek değerleriyle kaydedilir; bozuk sayı (NaN/None) işlem satırını kaybettirmez. Dal ucu `9fb5989`, 3524 passed. Loki 2 tur → MERGE. | Eski 7 satır düzeltilmedi (eski kapanışlar RECONCILE kalır; öğrenme karışık veri görür). `deneme-yb-tum-v5` ile `trade_store.py` ve `reconciliation.py` çakışır: v5'in `cols` sözlüğüne bu dalın alanları elle taşınmalı (`placeholder_adopted` de korunmalı), sonra testler yeniden koşulmalı. Bilinen açıklar: stop/hedef toleransı gerçek dolumlarla ayarlanmadı; tahmini maliyet dolan miktara ölçeklenmiyor; karar anındaki 65 özelliğin tamamı hâlâ saklanmıyor; pozisyon kaydındaki NaN Postgres'te satırı kaybettirebilir (ayrı dal gerekir). Hayalet yeniden girişi bu dal düzeltmez (`fix/order-cache-phantom`). |
 | `fix/reconcile-tolerance` | Mutabakat okuma hatası (5xx/zaman aşımı): 1. ve 2. ardışık hatada yalnızca yeni girişler durur ve tek uyarı gider; 3. ardışık hatada (60 sn aralıkla yaklaşık 2 dk) kill switch eskisi gibi devreye girer. Kill temizliği artık bir kapatma hata verince diğerlerini atlamıyor. Operatör duraklatması ve kill asla otomatik kalkmaz. Zaman aşımı ve bağlantı hataları da aynı yoldan geçer; operatörün `--resume`'u okuma hatası sürerken girişleri açmaz. Loki: MERGE (iki tur). | **Senin kararın** (güvenlik tetiğini gevşetir). Paketin üstüne ayrıca: `git merge --no-ff fix/reconcile-tolerance`. Güncel paketlerle çakışmasız; testler 3410 / 3435 geçti (22.12, ws-keepalive eklenmiş güncel paketlerle). |
 | `fix/ws-keepalive` | WebSocket'e 25 sn'de bir ping: boş bağlantının 60 sn'de kopmasını önler. **22.12 düzeltmesi:** dal adı yanlışlıkla bir doküman commit'ini gösteriyordu; asıl düzeltme (`d35019f`, `248f87f`) paketlerde **yoktu**. Dal ileri alındı (fast-forward, hiçbir şey silinmedi) ve iki pakete birleştirildi. Loki: MERGE. | İki pakette de var. Başarı ölçütü: boşta `WS koptu` satırları kesilmeli. |
 
@@ -228,7 +298,7 @@ göstermeli. Göstermiyorsa **devam ettirme**.
 ## 5. İlk tick'ten sonra (1–2 dk)
 
 ```bash
-ls -la data/control_state.json data/risk_state.json   # ikisi de oluşmuş olmalı
+ls -la data/control_state.json data/risk_state.json   # risk_state.json oluşmuş olmalı; control_state.json yalnız duraklatma/kill olayında yazılır
 .venv/bin/python -m json.tool data/control_state.json  # engaged: false beklenir
 .venv/bin/python -m json.tool data/risk_state.json     # equity/peak makul olmalı
 .venv/bin/python scripts/status.py --alerts
